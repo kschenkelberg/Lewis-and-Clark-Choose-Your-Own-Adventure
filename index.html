@@ -1,0 +1,3135 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><script type='text/javascript' >
+const lsijVersion = 1;
+
+
+
+class Flags {
+	constructor(url, terms) {
+		this.url = url;
+		this.matched = {};
+
+		this.terms = [];
+		terms.forEach((term) => {
+			let s = term.replace(/[\]{}?^$().*\\+|[]/g, '\\$&');
+			s = s.replace(/\\\*/g, '.*');
+			s = s.replace(/\\\?/g, '.');
+			let regex = new RegExp('\\b' + s + '\\b', 'gi');
+			this.terms.push({term: term, regex: regex});
+		});
+	}
+
+	report(flags) {
+        console.debug('[LS Filter] flag report');
+		if (!flags.length)
+            return;
+
+		const xhr = new XMLHttpRequest();
+		xhr.open('POST', document.location.origin + '/31b2ac118e1c71cf09e8f1dd3ecaf21cf03c2170860cc12b8540c08c9dbf3995/log_flag', true);
+		console.debug('[LS Filter] sending -> ', flags);
+		xhr.send(JSON.stringify({
+			url: this.url.href,
+			flags: flags,
+			at_epoch_ms: Date.now()
+		}));
+	}
+
+	matchTerms(input, flagAll) {
+		const matches = [];
+		this.terms.forEach((term) => {
+			const hits = input.match(term.regex);
+			if (!hits || !hits.length)
+				return;
+
+			let added = false;
+			if (typeof(this.matched[term.term]) === 'undefined')
+				added = true
+
+			let count = hits.length;
+			if (!added)
+				count -= this.matched[term.term];
+
+			this.matched[term.term] = hits.length;
+
+			if (added || flagAll)
+				matches.push([term.term, count]);
+		});
+		return matches;
+	}
+
+	scanIntentValue(value) {
+		const matches = this.matchTerms(value, true);
+		const changes = [];
+		matches.forEach((match) => {
+			match[2] = true; // mark as user entered
+			changes.push(match);
+		});
+
+		if (changes.length)
+			this.report(changes);
+	}
+
+	scanIntentValues(values) {
+		values.forEach((value) => {
+			this.scanIntentValue(value);
+		});
+	}
+
+	scanIntentEvent(event) {
+		switch (event.target.tagName.toLowerCase()) {
+		case 'input':
+			let type = event.target.type || 'text';
+			type = type.toLowerCase();
+
+			// Dont scan password fields
+			if (type === 'password')
+				return;
+			this.scanIntentValue(event.target.value);
+			break;
+		case 'textarea':
+			this.scanIntentValue(event.target.value);
+			break;
+		}
+	}
+
+	scanIntent(event) {
+		if (typeof(gatherIntent) === 'function') {
+			const intent = gatherIntent();
+			if (intent.length)
+				this.scanIntentValues(intent);
+		}
+	}
+
+	onChange(event) {
+		this.scanIntentEvent(event);
+	}
+
+	onKeyup(event) {
+		this.scanIntentEvent(event);
+	}
+
+	bindDOM() {
+		document.addEventListener('change', this.onChange.bind(this));
+		document.addEventListener('keyup', this.onKeyup.bind(this));
+		setInterval(() => {
+			this.scanIntent();
+		}, 1000);
+	}
+}
+
+const initFlagScanning = function(terms) {
+	if (!terms.length)
+		return;
+
+	console.debug('[LS Filter] init flag scanning');
+	const a = document.createElement('A');
+	a.href = window.location.href;
+	const flags = new Flags(a, terms);
+	
+	console.debug('[LS Filter] flagging page scan');
+	let lastContent = '';
+	const scanAndReport = function() {
+		console.debug('[LS Filter] scanAndReport');
+		try {
+			// Make sure we are up to date on our url
+			if (a.href !== window.location.href) {
+				console.debug('[LS Filter] location changed');
+				a.href = window.location.href;
+			}
+
+			let content = '';
+			if (typeof(gatherContent) === 'function') {
+				content = gatherContent();
+			} else {
+				content += document.body.innerText;
+			}
+
+			// Only scan text if changed
+			if (content === lastContent)
+				return;
+			lastContent = content;
+
+			// Match
+			const matches = flags.matchTerms(content, false);
+			if (matches.length) {
+				console.debug('[LS Filter] matched terms: ', matches);
+				flags.report(matches);
+			}
+		} catch (e) {
+			console.error(e);
+		}
+	};
+	setInterval(scanAndReport, 5000);
+	scanAndReport();
+	
+};
+
+initFlagScanning(["kill myself"]);
+
+
+
+function checkCurrentSite(yt, url) {
+  const xhr = new XMLHttpRequest();
+  const body = JSON.stringify({
+    url: url || window.location.href,
+    youtube: yt
+  });
+  console.log('[LS Filter] reporting ->', body);
+  const checkUrl = document.location.origin + '/31b2ac118e1c71cf09e8f1dd3ecaf21cf03c2170860cc12b8540c08c9dbf3995/log';
+  xhr.open('POST', checkUrl, true);
+  xhr.send(body);
+  xhr.onreadystatechange = function () {
+    if (this.status === 200 && xhr.responseText) {
+      const score = JSON.parse(xhr.responseText);
+      console.log('[LS Filter] score ->', score.allow);
+      if (score.redirect) {
+        window.location.href = score.redirect;
+        hardBlock();
+      }
+    }
+  };
+}
+
+let hardBlockPolicy;
+function getHardBlockPolicy() {
+  if (typeof(trustedTypes) !== 'undefined' && !hardBlockPolicy) {
+    hardBlockPolicy = trustedTypes.createPolicy('hardBlock', {
+      createHTML: (string) => string
+    });
+  }
+  return hardBlockPolicy;
+}
+
+function hardBlock() {
+  stopVideo();
+  const stopInt = setInterval(stopVideo, 500);
+  setTimeout(() => {
+    const policy = getHardBlockPolicy();
+    if (policy) {
+      document.body.innerHTML = policy.createHTML('<img src="/31b2ac118e1c71cf09e8f1dd3ecaf21cf03c2170860cc12b8540c08c9dbf3995/blocked-image-search.png" style="width: 100%; height: 100%">');
+    } else {
+      document.body.innerHTML = '<img src="/31b2ac118e1c71cf09e8f1dd3ecaf21cf03c2170860cc12b8540c08c9dbf3995/blocked-image-search.png" style="width: 100%; height: 100%">';
+    }
+    clearInterval(stopInt);
+  }, 3000)
+}
+
+function stopVideo() {
+  const ea = document.getElementsByTagName('video');
+  for (i in ea) {
+    if (typeof(ea[i].pause) !== 'function') {
+      continue;
+    }
+    if (!ea[i].paused) {
+        console.debug('[LS Filter] pause video');
+        ea[i].pause();
+    }
+  }
+}
+
+function googleVideo() {
+  if (window.location.href.match(/google\.com\/search\?/)) {
+    const vidMatcher = /google\.com\/search\?.*vid:([^#\&\?]{11})/;
+    let prevVideo;
+    new MutationObserver(function() {
+      console.log('[LS Filter] MutationObserver');
+      let video;
+      let m = window.location.href.match(vidMatcher)
+      if (m) {
+        video = m[1];
+      }
+      if (video === prevVideo) { return; }           
+      console.log('[LS Filter] scoring video ->', video);
+      prevVideo = video;
+      checkCurrentSite(true, 'https://www.youtube.com/watch?v=' + video);
+    }).observe(document, {subtree: true, childList: true});
+  }
+}
+
+function onLoad() {
+  console.log('[LS Filter] loaded');
+  if (window.top === window.self) {
+    console.log('[LS Filter] top window: ' + window.location.href);
+    googleVideo();
+  }
+}
+
+onLoad();
+
+</script>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="artifact-type" content="tool">
+  <meta name="design-style" content="canopy">
+  <title>Corps of Discovery: Two-Day Expedition Simulation (1803–1806)</title>
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500;600&family=Literata:ital,opsz,wght@0,7..72,400..700;1,7..72,400..600&family=Nunito+Sans:wght@400;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+
+  <script src="https://unpkg.com/lucide@1.43.0/dist/umd/lucide.min.js"></script>
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/topojson-client@3.1.0/dist/topojson-client.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.5.1/dist/chart.umd.min.js"></script>
+
+  <style>
+    :root {
+      color-scheme: light;
+
+      /* Page and surfaces (earth strata) */
+      --background: #faf6ef;
+      --surface-container-low: #f0eae0;
+      --surface-container: #e8e0d2;
+      --surface-container-high: #ddd3c2;
+
+      /* Ink */
+      --on-surface: #2a302b;
+      --on-surface-variant: #4a524b;
+
+      /* Lines */
+      --outline: #737872;
+      --outline-variant: #cbc5b8;
+
+      /* Accents */
+      --primary: #366948;
+      --on-primary: #ffffff;
+      --primary-container: #d8efe0;
+      --on-primary-container: #1f4d30;
+      --secondary: #5c635c;
+      --tertiary: #8f5822;
+      --tertiary-container: #f2d4a7;
+      --on-tertiary-container: #6e3f0c;
+      --error: #b83230;
+      --on-error: #ffffff;
+
+      /* Map & semantic helpers */
+      --map-water: #d7e3e6;
+      --map-land: #efe9dc;
+      --map-land-active: #e4decb;
+      --map-border: #b8b2a2;
+
+      /* Data series */
+      --data-1: #366948;
+      --data-2: #8f5822;
+      --data-3: #a85438;
+      --data-4: #4b6b78;
+      --data-context: #b5b0a3;
+
+      /* Semantic */
+      --positive: #2d6a4f;
+      --warning: #9a5b13;
+      --focus: #366948;
+
+      /* Fonts */
+      --font-headline: 'Literata', serif;
+      --font-body: 'Nunito Sans', sans-serif;
+      --font-label: 'Geist Mono', monospace;
+
+      /* Shape */
+      --rounded: 0.625rem;
+      --rounded-lg: 1rem;
+      --rounded-sm: 0.25rem;
+      --rounded-full: 9999px;
+
+      /* Style effects */
+      --shadow-soft: 0 4px 20px rgb(42 48 43 / 0.06);
+      --shadow-soft-hover: 0 8px 28px rgb(42 48 43 / 0.09);
+      --border-soft: 1px solid rgb(203 197 184 / 0.65);
+      --focus-glow: 0 0 0 4px rgb(54 105 72 / 0.18);
+
+      /* Type scale (Focused Tool) */
+      --display-size: clamp(1.75rem, 1.4rem + 1.2vw, 2.25rem);
+      --headline-size: clamp(1.25rem, 1.1rem + 0.5vw, 1.55rem);
+      --subhead-size: clamp(1.0625rem, 1rem + 0.25vw, 1.1875rem);
+      --body-size: clamp(0.95rem, 0.92rem + 0.15vw, 1.03125rem);
+      --label-size: 0.75rem;
+
+      /* Spacing scale (4pt base) */
+      --space-xs: 0.25rem;
+      --space-sm: 0.5rem;
+      --space-md: 1rem;
+      --space-lg: 1.5rem;
+      --space-xl: 2.5rem;
+      --space-2xl: 4rem;
+
+      /* Motion */
+      --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+      --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+      --dur-micro: 120ms;
+      --dur-short: 220ms;
+      --dur-long: 420ms;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+    html, body {
+      overflow-x: clip;
+      margin: 0;
+      padding: 0;
+      background-color: var(--background);
+      color: var(--on-surface);
+      font-family: var(--font-body);
+      font-size: var(--body-size);
+      line-height: 1.62;
+      -webkit-font-smoothing: antialiased;
+    }
+    header { position: static !important; }
+
+    .page-grid {
+      display: grid;
+      gap: var(--space-lg);
+      padding: var(--space-lg);
+      max-width: 1200px;
+      margin: 0 auto;
+      overflow: hidden;
+    }
+    .page-grid * { min-width: 0; }
+
+    /* Focus visibility */
+    :focus-visible {
+      outline: 3px solid var(--focus);
+      outline-offset: 2px;
+      box-shadow: var(--focus-glow);
+    }
+
+    /* Typography */
+    h1, h2, h3 {
+      font-family: var(--font-headline);
+      color: var(--on-surface);
+      margin: 0;
+    }
+    .kicker {
+      font-family: var(--font-body);
+      font-weight: 700;
+      font-size: var(--label-size);
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      color: var(--tertiary);
+      margin-bottom: var(--space-xs);
+    }
+    .mono-label {
+      font-family: var(--font-label);
+      font-size: var(--label-size);
+      font-weight: 500;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--secondary);
+    }
+
+    /* Header */
+    .app-header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: flex-end;
+      gap: var(--space-md);
+      padding-bottom: var(--space-md);
+      border-bottom: var(--border-soft);
+    }
+    .header-title-block {
+      max-width: 65ch;
+    }
+    .header-title-block h1 {
+      font-size: var(--display-size);
+      font-weight: 600;
+      line-height: 1.12;
+      letter-spacing: -0.015em;
+    }
+    .header-subtitle {
+      margin: var(--space-xs) 0 0;
+      color: var(--on-surface-variant);
+      font-size: var(--subhead-size);
+      line-height: 1.45;
+    }
+    .header-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: var(--space-sm);
+      align-items: center;
+    }
+
+    /* Buttons */
+    button {
+      font-family: var(--font-body);
+      cursor: pointer;
+      border: 0;
+      border-radius: var(--rounded);
+      font-size: 0.9375rem;
+      font-weight: 700;
+      min-height: 44px;
+      padding: 0.625rem 1.125rem;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: var(--space-sm);
+      transition: background-color var(--dur-short) var(--ease-out), transform var(--dur-micro) var(--ease-out), box-shadow var(--dur-short) var(--ease-out);
+    }
+    button:disabled {
+      opacity: 0.52;
+      cursor: not-allowed;
+      transform: none;
+    }
+    .btn-primary {
+      background-color: var(--primary);
+      color: var(--on-primary);
+    }
+    .btn-primary:hover:not(:disabled) {
+      background-color: var(--on-primary-container);
+      transform: translateY(-1px);
+    }
+    .btn-secondary {
+      background-color: var(--surface-container);
+      color: var(--on-surface);
+    }
+    .btn-secondary:hover:not(:disabled) {
+      background-color: var(--surface-container-high);
+    }
+    .btn-ochre {
+      background-color: var(--tertiary-container);
+      color: var(--on-tertiary-container);
+    }
+    .btn-ochre:hover:not(:disabled) {
+      background-color: var(--surface-container-high);
+    }
+
+    /* Status Metrics Strip */
+    .metrics-grid {
+      display: grid;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      gap: var(--space-md);
+    }
+    .metric-tile {
+      background: var(--surface-container-low);
+      border-radius: var(--rounded-lg);
+      padding: var(--space-md);
+      display: flex;
+      flex-direction: column;
+      gap: var(--space-xs);
+    }
+    .metric-value {
+      font-family: var(--font-headline);
+      font-weight: 600;
+      font-size: clamp(1.35rem, 1.15rem + 0.6vw, 1.75rem);
+      font-variant-numeric: lining-nums tabular-nums;
+      line-height: 1.15;
+      color: var(--on-surface);
+    }
+    .metric-sub {
+      font-size: 0.8125rem;
+      color: var(--tertiary);
+      font-weight: 600;
+    }
+    .meter-track {
+      width: 100%;
+      height: 6px;
+      border-radius: var(--rounded-full);
+      background: var(--surface-container-high);
+      overflow: hidden;
+      margin-top: var(--space-xs);
+    }
+    .meter-fill {
+      height: 100%;
+      border-radius: var(--rounded-full);
+      background: var(--primary);
+      transition: width var(--dur-long) var(--ease-out);
+    }
+    .meter-fill.is-ochre { background: var(--tertiary); }
+    .meter-fill.is-slate { background: var(--data-4); }
+
+    /* Almanac / Expedition Cycle Strip */
+    .season-strip {
+      background: var(--surface-container-low);
+      border-radius: var(--rounded-lg);
+      padding: var(--space-md) var(--space-lg);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--space-md);
+    }
+    .day-switcher {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: var(--space-sm);
+    }
+    .day-pill {
+      min-height: 36px;
+      padding: 0.35rem 0.85rem;
+      border-radius: var(--rounded);
+      font-family: var(--font-label);
+      font-size: var(--label-size);
+      font-weight: 600;
+      background: var(--surface-container);
+      color: var(--on-surface-variant);
+    }
+    .day-pill.is-active {
+      background: var(--primary);
+      color: var(--on-primary);
+    }
+    .day-pill.is-ochre-active {
+      background: var(--tertiary-container);
+      color: var(--on-tertiary-container);
+    }
+    .season-cells {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+      align-items: center;
+    }
+    .season-cell {
+      font-family: var(--font-label);
+      font-size: 0.75rem;
+      min-width: 28px;
+      min-height: 28px;
+      padding: 0;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: var(--rounded-sm);
+      background: var(--surface-container-high);
+      color: var(--secondary);
+      font-weight: 500;
+    }
+    .season-cell.is-done {
+      background: var(--tertiary-container);
+      color: var(--on-tertiary-container);
+      font-weight: 700;
+    }
+    .season-cell.is-current {
+      background: var(--primary);
+      color: var(--on-primary);
+      font-weight: 700;
+      box-shadow: var(--focus-glow);
+    }
+
+    /* Main Workspace Layout */
+    .workspace-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1.35fr) minmax(0, 0.95fr);
+      gap: var(--space-lg);
+      align-items: start;
+    }
+    .main-stage {
+      display: flex;
+      flex-direction: column;
+      gap: var(--space-lg);
+    }
+    .side-column {
+      display: flex;
+      flex-direction: column;
+      gap: var(--space-lg);
+    }
+
+    /* Cards (Canopy earth layers) */
+    .card {
+      background: var(--surface-container-low);
+      border-radius: var(--rounded-lg);
+      padding: var(--space-lg);
+    }
+    .card.is-interactive {
+      box-shadow: var(--shadow-soft);
+    }
+    .card.is-leaf-highlight {
+      background: var(--primary-container);
+      color: var(--on-primary-container);
+      box-shadow: var(--shadow-soft);
+    }
+    .card.is-leaf-highlight h2,
+    .card.is-leaf-highlight h3 {
+      color: var(--on-primary-container);
+    }
+
+    /* Scenario Header */
+    .scenario-meta {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: var(--space-sm);
+      margin-bottom: var(--space-sm);
+    }
+    .tag-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: var(--space-xs);
+      background: var(--tertiary-container);
+      color: var(--on-tertiary-container);
+      font-family: var(--font-label);
+      font-size: var(--label-size);
+      font-weight: 600;
+      padding: 0.25rem 0.625rem;
+      border-radius: var(--rounded-sm);
+    }
+    .scenario-title {
+      font-size: var(--headline-size);
+      font-weight: 600;
+      line-height: 1.18;
+      margin-bottom: var(--space-sm);
+    }
+    .scenario-prose {
+      max-width: 66ch;
+      color: var(--on-surface);
+      margin: 0 0 var(--space-md);
+    }
+    .perspective-callout {
+      background: var(--surface-container);
+      border-radius: var(--rounded);
+      padding: var(--space-md);
+      margin-bottom: var(--space-md);
+      display: flex;
+      flex-direction: column;
+      gap: var(--space-xs);
+    }
+    .perspective-label {
+      font-family: var(--font-label);
+      font-size: var(--label-size);
+      font-weight: 600;
+      color: var(--tertiary);
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+    }
+
+    /* Mini-Activity Box (Dice Roll / Cipher) */
+    .challenge-box {
+      background: var(--background);
+      border: var(--border-soft);
+      border-radius: var(--rounded);
+      padding: var(--space-md);
+      margin-bottom: var(--space-md);
+    }
+    .challenge-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-end;
+      gap: var(--space-sm);
+      margin-top: var(--space-sm);
+    }
+    .input-group {
+      display: flex;
+      flex-direction: column;
+      gap: var(--space-xs);
+      flex: 1 1 220px;
+    }
+    .input-group label {
+      font-family: var(--font-label);
+      font-size: var(--label-size);
+      font-weight: 600;
+      color: var(--on-surface-variant);
+      text-transform: uppercase;
+    }
+    input[type="text"], textarea {
+      font-family: var(--font-body);
+      font-size: var(--body-size);
+      color: var(--on-surface);
+      background: var(--background);
+      border: 1px solid var(--outline);
+      border-radius: var(--rounded);
+      padding: 0.625rem 0.75rem;
+      width: 100%;
+    }
+    textarea {
+      min-height: 92px;
+      resize: vertical;
+      line-height: 1.5;
+    }
+    .cipher-grid {
+      display: flex;
+      flex-wrap: wrap;
+      gap: var(--space-xs);
+      margin: var(--space-sm) 0;
+    }
+    .cipher-chip {
+      background: var(--surface-container-low);
+      border-radius: var(--rounded-sm);
+      padding: 0.25rem 0.5rem;
+      font-family: var(--font-label);
+      font-size: 0.8125rem;
+      color: var(--on-surface);
+    }
+    .dice-result {
+      font-family: var(--font-label);
+      font-size: 0.9rem;
+      font-weight: 600;
+      color: var(--primary);
+      padding: 0.5rem 0.75rem;
+      background: var(--surface-container-low);
+      border-radius: var(--rounded);
+    }
+
+    /* Choices */
+    .choices-list {
+      display: flex;
+      flex-direction: column;
+      gap: var(--space-sm);
+      margin-top: var(--space-md);
+    }
+    .choice-btn {
+      width: 100%;
+      text-align: left;
+      justify-content: flex-start;
+      align-items: flex-start;
+      background: var(--background);
+      color: var(--on-surface);
+      border: var(--border-soft);
+      border-radius: var(--rounded);
+      padding: var(--space-md);
+      font-weight: 600;
+      line-height: 1.45;
+      box-shadow: var(--shadow-soft);
+    }
+    .choice-btn:hover:not(:disabled) {
+      background: var(--surface-container);
+      box-shadow: var(--shadow-soft-hover);
+      transform: translateY(-2px);
+    }
+    .choice-btn.is-selected {
+      background: var(--primary);
+      color: var(--on-primary);
+      border-color: var(--primary);
+    }
+    .choice-btn.is-selected .choice-key {
+      background: var(--on-primary);
+      color: var(--primary);
+    }
+    .choice-key {
+      flex-shrink: 0;
+      width: 28px;
+      height: 28px;
+      border-radius: var(--rounded-sm);
+      background: var(--surface-container);
+      color: var(--tertiary);
+      font-family: var(--font-label);
+      font-size: var(--label-size);
+      font-weight: 700;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      margin-top: 2px;
+    }
+
+    /* Historical Feedback ("What Really Happened") */
+    .feedback-header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: var(--space-sm);
+      margin-bottom: var(--space-sm);
+    }
+    .delta-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: var(--space-xs);
+    }
+    .delta-pill {
+      font-family: var(--font-label);
+      font-size: var(--label-size);
+      font-weight: 600;
+      padding: 0.2rem 0.5rem;
+      border-radius: var(--rounded-sm);
+      background: var(--background);
+      color: var(--on-surface);
+    }
+    .feedback-actions {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: var(--space-sm);
+      margin-top: var(--space-md);
+    }
+
+    /* Map */
+    .map-card {
+      padding: var(--space-md);
+    }
+    .map-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: var(--space-sm);
+      margin-bottom: var(--space-sm);
+    }
+    #trail-map {
+      height: 360px;
+      min-height: 360px;
+      width: 100%;
+      border-radius: var(--rounded);
+      background-color: var(--map-water);
+      border: var(--border-soft);
+      overflow: hidden;
+    }
+    .leaflet-container {
+      background: var(--map-water);
+      font-family: var(--font-body);
+    }
+    .map-caption {
+      margin-top: var(--space-sm);
+      font-size: 0.8125rem;
+      color: var(--on-surface-variant);
+      display: flex;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: var(--space-xs);
+    }
+
+    /* Roster / Perspectives Accordion List */
+    .roster-list {
+      display: flex;
+      flex-direction: column;
+      gap: var(--space-sm);
+      margin-top: var(--space-sm);
+    }
+    .roster-item {
+      background: var(--background);
+      border-radius: var(--rounded);
+      padding: var(--space-sm) var(--space-md);
+      border: var(--border-soft);
+    }
+    .roster-name {
+      font-weight: 700;
+      color: var(--on-surface);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: var(--space-sm);
+    }
+    .roster-role {
+      font-family: var(--font-label);
+      font-size: 0.7rem;
+      color: var(--tertiary);
+      text-transform: uppercase;
+    }
+    .roster-note {
+      margin: var(--space-xs) 0 0;
+      font-size: 0.875rem;
+      color: var(--on-surface-variant);
+      line-height: 1.48;
+    }
+
+    /* Checkpoint & Final Reflection Panels */
+    .checkpoint-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+      gap: var(--space-md);
+      margin: var(--space-md) 0;
+    }
+    .stat-box {
+      background: var(--background);
+      border-radius: var(--rounded);
+      padding: var(--space-md);
+    }
+    .reflection-list {
+      display: flex;
+      flex-direction: column;
+      gap: var(--space-lg);
+      margin-top: var(--space-md);
+    }
+    .reflection-item {
+      background: var(--background);
+      border-radius: var(--rounded);
+      padding: var(--space-md);
+      border: var(--border-soft);
+      display: flex;
+      flex-direction: column;
+      gap: var(--space-sm);
+    }
+    .reflection-item label {
+      font-family: var(--font-headline);
+      font-weight: 600;
+      font-size: var(--subhead-size);
+      color: var(--on-surface);
+    }
+    .reflection-hint {
+      font-size: 0.875rem;
+      color: var(--on-surface-variant);
+      margin: 0;
+    }
+    .chart-wrap {
+      min-height: 260px;
+      height: 260px;
+      position: relative;
+      margin-top: var(--space-sm);
+    }
+    .inline-status {
+      font-family: var(--font-label);
+      font-size: var(--label-size);
+      color: var(--positive);
+      font-weight: 600;
+    }
+    .footer-sources {
+      border-top: var(--border-soft);
+      padding-top: var(--space-md);
+      font-size: 0.85rem;
+      color: var(--on-surface-variant);
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: var(--space-sm);
+    }
+    .hidden { display: none !important; }
+
+    /* Animation */
+    .fade-in {
+      animation: fadeRise var(--dur-long) var(--ease-out) both;
+    }
+    @keyframes fadeRise {
+      from { opacity: 0; transform: translateY(8px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    @media (max-width: 960px) {
+      .metrics-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+      .workspace-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+    @media (max-width: 640px) {
+      .page-grid {
+        padding: var(--space-md);
+        gap: var(--space-md);
+      }
+      .metrics-grid {
+        grid-template-columns: 1fr;
+      }
+      #trail-map {
+        height: 280px;
+        min-height: 280px;
+      }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        transition-duration: 0.01ms !important;
+        scroll-behavior: auto !important;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="page-grid">
+    <header class="app-header">
+      <div class="header-title-block">
+        <div class="kicker">7th Grade U.S. History · Two-Day Classroom Simulation</div>
+        <h1>Corps of Discovery: The Expedition West</h1>
+        <p class="header-subtitle">Navigate 30 historical decisions across two class periods (1803–1806), weighing survival, river navigation, diplomacy with Indigenous nations, and scientific discovery.</p>
+      </div>
+      <div class="header-actions">
+        <button type="button" class="btn-secondary" id="btn-export" onclick="exportFieldReport()">
+          <i data-lucide="download" aria-hidden="true"></i>
+          <span>Export Field Report</span>
+        </button>
+        <button type="button" class="btn-secondary" id="btn-reset" onclick="handleResetClick(this)">
+          <i data-lucide="rotate-ccw" aria-hidden="true"></i>
+          <span>Reset Simulation</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Expedition Metrics Strip -->
+    <section class="metrics-grid" aria-label="Expedition status">
+      <div class="metric-tile">
+        <span class="mono-label">Current Progress</span>
+        <div class="metric-value" id="stat-round">Round 1 / 30</div>
+        <span class="metric-sub" id="stat-period">Class Day 1 · 1803–1805</span>
+      </div>
+      <div class="metric-tile">
+        <span class="mono-label">Expedition Score</span>
+        <div class="metric-value" id="stat-score">0 pts</div>
+        <span class="metric-sub" id="stat-rank">Recruit Explorer</span>
+      </div>
+      <div class="metric-tile">
+        <span class="mono-label">Supplies &amp; Gear</span>
+        <div class="metric-value" id="stat-supplies">80%</div>
+        <div class="meter-track"><div class="meter-fill" id="bar-supplies" style="width: 80%"></div></div>
+      </div>
+      <div class="metric-tile">
+        <span class="mono-label">Crew Morale</span>
+        <div class="metric-value" id="stat-morale">80%</div>
+        <div class="meter-track"><div class="meter-fill is-ochre" id="bar-morale" style="width: 80%"></div></div>
+      </div>
+      <div class="metric-tile">
+        <span class="mono-label">Distance Logged</span>
+        <div class="metric-value" id="stat-miles">0 mi</div>
+        <div class="meter-track"><div class="meter-fill is-slate" id="bar-miles" style="width: 0%"></div></div>
+      </div>
+    </section>
+
+    <!-- Almanac Expedition Strip -->
+    <nav class="season-strip" aria-label="Expedition round navigator">
+      <div class="day-switcher">
+        <button type="button" class="day-pill is-active" id="tab-day-1" onclick="switchViewDay(1)">Day 1 · Rounds 1–15 (1803–1805)</button>
+        <button type="button" class="day-pill" id="tab-day-2" onclick="switchViewDay(2)">Day 2 · Rounds 16–30 (1805–1806)</button>
+        <button type="button" class="day-pill" id="tab-reflect" onclick="openReflectionView()">Final Reflection</button>
+      </div>
+      <div class="season-cells" id="round-strip-cells" aria-label="Rounds in active class period"></div>
+    </nav>
+
+    <!-- Main 2-Column Workspace -->
+    <main class="workspace-grid">
+      <section class="main-stage" id="main-stage" aria-live="polite">
+        <!-- View 1: Playable Decision Round -->
+        <div id="view-scenario" class="card is-interactive fade-in">
+          <div class="scenario-meta">
+            <span class="tag-badge" id="sc-badge">ROUND 1 · 1803</span>
+            <span class="mono-label" id="sc-location">Monticello, Virginia</span>
+          </div>
+          <h2 class="scenario-title" id="sc-title">Loading Scenario…</h2>
+          <p class="scenario-prose" id="sc-description"></p>
+
+          <div class="perspective-callout" id="sc-perspective-box">
+            <span class="perspective-label" id="sc-perspective-label">Corps &amp; Indigenous Perspective</span>
+            <div id="sc-perspective-text"></div>
+          </div>
+
+          <div class="challenge-box hidden" id="sc-challenge-box"></div>
+
+          <div class="choices-list" id="sc-choices"></div>
+        </div>
+
+        <!-- Immediate Historical Feedback Card (Only 1 leaf-highlight card visible) -->
+        <div id="view-feedback" class="card is-leaf-highlight fade-in hidden">
+          <div class="feedback-header">
+            <span class="mono-label" id="fb-outcome-label">What Really Happened</span>
+            <div class="delta-row" id="fb-deltas"></div>
+          </div>
+          <h3 class="scenario-title" id="fb-title">Historical Outcome</h3>
+          <p class="scenario-prose" id="fb-text"></p>
+          <div class="feedback-actions">
+            <span class="mono-label" id="fb-saved-msg">Progress saved automatically</span>
+            <button type="button" class="btn-primary" id="btn-next-round" onclick="advanceFromFeedback()">
+              <span>Continue Expedition</span>
+              <i data-lucide="arrow-right" aria-hidden="true"></i>
+            </button>
+          </div>
+        </div>
+
+        <!-- View 2: Day 1 Checkpoint (End of Class Period 1) -->
+        <div id="view-checkpoint" class="card is-leaf-highlight fade-in hidden">
+          <div class="kicker">Class Period 1 Complete · Winter at Fort Mandan</div>
+          <h2 class="scenario-title">Day 1 Checkpoint: Ready for the Rocky Mountains</h2>
+          <p class="scenario-prose">
+            You completed all 15 rounds of Class Day 1 (1803–Spring 1805). With shelter, food, and detailed river maps provided by the Mandan and Hidatsa nations—and joined by Sacagawea, Toussaint Charbonneau, and newborn Jean Baptiste—the Corps is ready to leave Fort Mandan.
+          </p>
+          <div class="checkpoint-grid">
+            <div class="stat-box">
+              <span class="mono-label">Day 1 Score</span>
+              <div class="metric-value" id="cp-score">0 pts</div>
+            </div>
+            <div class="stat-box">
+              <span class="mono-label">Supplies Remaining</span>
+              <div class="metric-value" id="cp-supplies">80%</div>
+            </div>
+            <div class="stat-box">
+              <span class="mono-label">Crew Morale</span>
+              <div class="metric-value" id="cp-morale">80%</div>
+            </div>
+          </div>
+          <div class="input-group">
+            <label for="cp-prediction">Day 1 Exit Ticket: What do you predict will be the hardest challenge in Day 2 (1805–1806), and why?</label>
+            <textarea id="cp-prediction" placeholder="Write 1–2 sentences before pausing for Class Period 2…" oninput="saveCheckpointNote(this.value)"></textarea>
+          </div>
+          <div class="feedback-actions">
+            <span class="inline-status" id="cp-save-status">Saved for Class Period 2</span>
+            <button type="button" class="btn-primary" onclick="startDayTwo()">
+              <span>Start Day 2: Round 16 (Great Falls &amp; Beyond)</span>
+              <i data-lucide="compass" aria-hidden="true"></i>
+            </button>
+          </div>
+        </div>
+
+        <!-- View 3: End-of-Game Summary & 5 Reflection Questions -->
+        <div id="view-reflection" class="card fade-in hidden">
+          <div class="kicker">Expedition Complete · 1803–1806 Debrief</div>
+          <h2 class="scenario-title">Final Expedition Summary &amp; Reflection</h2>
+          <p class="scenario-prose" id="final-summary-prose">
+            Over 28 months and more than 7,400 miles, the Corps of Discovery traveled across the homelands of dozens of Native nations. Review your expedition trajectory below and complete the five classroom reflection questions.
+          </p>
+
+          <div class="checkpoint-grid">
+            <div class="stat-box">
+              <span class="mono-label">Final Score &amp; Rank</span>
+              <div class="metric-value" id="final-score">0 pts</div>
+              <div class="metric-sub" id="final-rank">Explorer</div>
+            </div>
+            <div class="stat-box">
+              <span class="mono-label">Decisions Completed</span>
+              <div class="metric-value" id="final-completed">0 / 30</div>
+            </div>
+            <div class="stat-box">
+              <span class="mono-label">Endurance Rating</span>
+              <div class="metric-value" id="final-endurance">—</div>
+            </div>
+          </div>
+
+          <div class="card" style="background: var(--background); border: var(--border-soft); margin-top: var(--space-md);">
+            <span class="mono-label">Supplies &amp; Morale Across 30 Rounds</span>
+            <div class="chart-wrap">
+              <canvas id="trajectory-chart" aria-label="Line chart of Supplies and Morale across rounds"></canvas>
+            </div>
+          </div>
+
+          <div class="reflection-list" id="reflection-questions-container"></div>
+
+          <div class="feedback-actions">
+            <span class="inline-status" id="reflect-save-status">All reflection answers saved</span>
+            <button type="button" class="btn-primary" onclick="exportFieldReport()">
+              <i data-lucide="file-text" aria-hidden="true"></i>
+              <span>Download Completed Field Report (.txt)</span>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Right Sidebar: Live Vector Trail Map & Key Figures -->
+      <aside class="side-column">
+        <div class="card map-card">
+          <div class="map-header">
+            <div>
+              <span class="mono-label">Vector Expedition Chart</span>
+              <h3 style="font-size: 1.15rem; margin-top: 2px;">Trail Route (1803–1806)</h3>
+            </div>
+            <span class="tag-badge" id="map-stop-label">Stop 1 of 30</span>
+          </div>
+          <div id="trail-map" role="region" aria-label="Interactive vector map of the Lewis and Clark route across U.S. states"></div>
+          <div class="map-caption">
+            <span>Click any visited marker to inspect its date &amp; history.</span>
+            <span>Boundaries: U.S. Census (public domain)</span>
+          </div>
+        </div>
+
+        <div class="card">
+          <span class="mono-label">Expedition Perspectives</span>
+          <h3 style="font-size: 1.15rem; margin: 2px 0 var(--space-xs);">Voices Along the Trail</h3>
+          <p style="font-size: 0.875rem; color: var(--on-surface-variant); margin: 0;">
+            Primary records and Indigenous histories reveal that survival depended on many people beyond the two captains.
+          </p>
+          <div class="roster-list" id="roster-list"></div>
+        </div>
+      </aside>
+    </main>
+
+    <footer class="footer-sources">
+      <span>Historical grounding: U.S. National Park Service (Expedition by Date; Sacagawea Biography), U.S. National Archives (Lewis &amp; Clark Expedition), Washington University in St. Louis Timeline, and Native American Heritage Programs.</span>
+      <span class="mono-label" id="storage-indicator">State synced</span>
+    </footer>
+  </div>
+
+  <api-shim></api-shim>
+
+  <script>
+    // -------------------------------------------------------------------------
+    // Historical Data: 30 Playable Rounds (15 Day 1 + 15 Day 2)
+    // -------------------------------------------------------------------------
+    const ROUNDS = [
+      // ==================== DAY 1: 1803 - SPRING 1805 ====================
+      {
+        id: 1, day: 1, date: `Jan–July 1803`,
+        location: `Monticello & Washington, D.C.`,
+        coords: [38.0086, -78.4532],
+        miles: 0,
+        title: `Jefferson’s Secret Letter & Mission Goals`,
+        description: `President Thomas Jefferson has just guided the Louisiana Purchase through the Senate and wants an expedition sent west to the Pacific Ocean. From Monticello, he asks Congress for $2,500 to fund the journey. You are Meriwether Lewis, Jefferson’s private secretary, receiving your formal instructions on July 5, 1803.`,
+        perspectiveLabel: `Political Context · National Archives`,
+        perspective: `Although Americans viewed the Louisiana Territory as "new," the land was already inhabited and politically complex, involving Spanish, French, British, and dozens of sovereign Native nations.`,
+        choices: [
+          {
+            key: `A`,
+            text: `Focus on finding a continuous water route to the Pacific, mapping rivers, and opening diplomacy with Native nations.`,
+            historical: true,
+            points: 15, supplyDelta: 5, moraleDelta: 5,
+            outcomeTitle: `Historical Strategy: Science, Diplomacy & Water Route`,
+            outcomeText: `What Really Happened: Jefferson instructed Lewis to search for a practical water route linking the Missouri and Columbia rivers, study plants, animals, and weather, and establish trade and peace with Native nations—while edging European rivals out of the fur trade.`
+          },
+          {
+            key: `B`,
+            text: `Prepare only as a secret military raid to seize Spanish forts along the lower Mississippi River.`,
+            historical: false,
+            points: 6, supplyDelta: 0, moraleDelta: -5,
+            outcomeTitle: `Alternative Choice: Too Narrow a Mission`,
+            outcomeText: `What Really Happened: While the Corps of Discovery was an army unit, Jefferson’s instructions went far beyond military scouting. He asked Lewis to act as a naturalist, mapmaker, and diplomat—not to provoke an unnecessary war with Spain.`
+          },
+          {
+            key: `C`,
+            text: `Wait three years until roads and towns are built before sending any small scouting party.`,
+            historical: false,
+            points: 4, supplyDelta: -5, moraleDelta: 0,
+            outcomeTitle: `Alternative Choice: Delayed Departure`,
+            outcomeText: `What Really Happened: Jefferson moved quickly in 1803, issuing Lewis a Letter of Credit on July 5 so the expedition could assemble supplies before winter and launch up the Missouri River in spring 1804.`
+          }
+        ]
+      },
+      {
+        id: 2, day: 1, date: `Summer 1803`,
+        location: `Harpers Ferry & Philadelphia`,
+        coords: [39.3254, -77.7439],
+        miles: 180,
+        title: `Co-Command & Packing at Harpers Ferry`,
+        description: `You spend over a month at Harpers Ferry organizing rifles, medicine, and an experimental collapsible iron boat frame, while also preparing trade goods like 130 rolls of pigtail tobacco and peace medals. Before heading west, you must choose how to organize leadership and decode Jefferson’s special supply list.`,
+        perspectiveLabel: `Leadership & Preparation · NPS & National Archives`,
+        perspective: `Lewis recognized he needed an experienced frontiersman and skilled mapmaker beside him—so on July 29, 1803, he invited his former army friend William Clark to share equal command.`,
+        challenge: {
+          type: `cipher`,
+          prompt: `Classroom Decipher Bonus (+8 pts): Use the shift-by-1 key (B→A, C→B, D→C) to decode the most important item Lewis packed for diplomacy:`,
+          encoded: `QFBDF NFEBMT`,
+          hint: `Hint: Two words—given to tribal leaders as symbols of friendship.`,
+          answer: `PEACE MEDALS`
+        },
+        choices: [
+          {
+            key: `A`,
+            text: `Invite William Clark as co-commanding captain and pack trade goods ("Indian presents"), scientific tools, and extra flintlock rifles.`,
+            historical: true,
+            points: 15, supplyDelta: 10, moraleDelta: 5,
+            outcomeTitle: `Historical Choice: Co-Captains & Balanced Gear`,
+            outcomeText: `What Really Happened: Clark accepted on July 29, 1803. Even though the government only commissioned Clark as a lieutenant, Lewis treated him as an equal co-captain. Clark’s mapmaking and steady leadership proved essential.`
+          },
+          {
+            key: `B`,
+            text: `Lead the entire 3,000+ mile expedition alone without a co-captain so orders are never debated.`,
+            historical: false,
+            points: 5, supplyDelta: 0, moraleDelta: -10,
+            outcomeTitle: `Alternative Choice: Missing a Vital Partner`,
+            outcomeText: `What Really Happened: Without Clark’s extraordinary drafting skills and frontier experience, Lewis would have struggled to keep detailed maps and manage 30+ crew members during crises and illness.`
+          },
+          {
+            key: `C`,
+            text: `Skip carrying peace medals and trade tobacco to save weight in the keelboat.`,
+            historical: false,
+            points: 6, supplyDelta: -10, moraleDelta: -5,
+            outcomeTitle: `Alternative Choice: Empty-Handed Diplomacy`,
+            outcomeText: `What Really Happened: Trade goods—beads, knives, tobacco, and peace medals—were the Corps’ lifeline. Without items to trade, the explorers could not have acquired food or horses from Native nations.`
+          }
+        ]
+      },
+      {
+        id: 3, day: 1, date: `Aug–Oct 1803`,
+        location: `Pittsburgh, Big Bone Lick & Clarksville`,
+        coords: [38.2859, -85.7591],
+        miles: 520,
+        title: `Down the Ohio: Fossils & First Recruits`,
+        description: `On August 31, 1803, Lewis writes his first journal entry leaving Pittsburgh by keelboat. In October, you stop near Big Bone Lick in Kentucky (famous for giant Ice Age mastodon bones) and meet William Clark at his brother George Rogers Clark’s cabin in Clarksville, Indiana, to recruit crew members—including Clark’s enslaved man, York.`,
+        perspectiveLabel: `York’s Presence · Corps Diversity`,
+        perspective: `York, an enslaved African American man owned by Clark, was a strong hunter, rower, and scout. Though denied freedom and pay after the journey, he shared every hardship alongside the soldiers.`,
+        choices: [
+          {
+            key: `A`,
+            text: `Gather fossil specimens at Big Bone Lick for Jefferson and recruit tough frontier volunteers—plus Clark’s enslaved worker York—along the Ohio.`,
+            historical: true,
+            points: 15, supplyDelta: 5, moraleDelta: 5,
+            outcomeTitle: `Historical Choice: Specimens & the Core Crew`,
+            outcomeText: `What Really Happened: Lewis shipped fossil bones and teeth from Big Bone Lick back to Jefferson, and at Clarksville the captains enlisted several of the first "Nine Young Men from Kentucky," along with York.`
+          },
+          {
+            key: `B`,
+            text: `Recruit only city clerks who have never camped outdoors, since they have neat handwriting.`,
+            historical: false,
+            points: 5, supplyDelta: -5, moraleDelta: -10,
+            outcomeTitle: `Alternative Choice: Unprepared Crew`,
+            outcomeText: `What Really Happened: Pulling a heavy keelboat upstream against raging river currents required experienced hunters, carpenters, and frontier woodsmen.`
+          },
+          {
+            key: `C`,
+            text: `Ignore the fossils at Big Bone Lick because they have nothing to do with reaching the ocean.`,
+            historical: false,
+            points: 8, supplyDelta: 0, moraleDelta: 0,
+            outcomeTitle: `Alternative Choice: Missed Scientific Opportunity`,
+            outcomeText: `What Really Happened: Jefferson was deeply fascinated by natural history and paleontology; Lewis’s shipments helped build early American science.`
+          }
+        ]
+      },
+      {
+        id: 4, day: 1, date: `Nov 1803–Mar 1804`,
+        location: `Fort Massac, Cahokia & Camp Dubois, IL`,
+        coords: [38.8037, -90.0958],
+        miles: 900,
+        title: `Waiting for Louisiana at Camp Dubois`,
+        description: `After stopping at Fort Massac and setting up headquarters at Old Cahokia Courthouse, you try to get Spanish permission on December 8 to ascend the Missouri River. Spanish officials refuse until the Louisiana Purchase transfer is finalized. Winter freezes are closing in.`,
+        perspectiveLabel: `Diplomacy & Logistics · WUSTL Timeline`,
+        perspective: `Even though France had sold Louisiana to the United States, Spanish authorities still administered Upper Louisiana in St. Louis until March 10, 1804.`,
+        choices: [
+          {
+            key: `A`,
+            text: `Build winter quarters at Camp Dubois across from the Missouri River mouth, train recruits, and wait for the official transfer on March 10.`,
+            historical: true,
+            points: 15, supplyDelta: 5, moraleDelta: 5,
+            outcomeTitle: `Historical Choice: Training at Camp Dubois`,
+            outcomeText: `What Really Happened: The captains built Camp Dubois (Camp Wood) in Illinois, drilled the 27 soldiers, collected supplies, and attended the formal transfer ceremony in St. Louis on March 9–10, 1804.`
+          },
+          {
+            key: `B`,
+            text: `Sail illegally up the Missouri River in December ice without supplies or permission.`,
+            historical: false,
+            points: 4, supplyDelta: -15, moraleDelta: -10,
+            outcomeTitle: `Alternative Choice: Icebound Disaster`,
+            outcomeText: `What Really Happened: Winter ice on the Missouri would have crushed the keelboat, and starting without the March 1804 transfer would have sparked an international incident with Spain.`
+          },
+          {
+            key: `C`,
+            text: `Disband the crew for winter and tell everyone to meet back in St. Louis in June.`,
+            historical: false,
+            points: 6, supplyDelta: -5, moraleDelta: -10,
+            outcomeTitle: `Alternative Choice: Lost Training Time`,
+            outcomeText: `What Really Happened: The five months at Camp Dubois forged a disciplined team ready to handle dangerous currents and military guard duty.`
+          }
+        ]
+      },
+      {
+        id: 5, day: 1, date: `May 14–21, 1804`,
+        location: `St. Charles, Missouri`,
+        coords: [38.7881, -90.4974],
+        miles: 924,
+        title: `Rough Currents & Loading the Keelboat`,
+        description: `On May 14, 1804, Clark leads 42 men out of Camp Dubois and docks 24 miles upriver at St. Charles while Lewis wraps up final business in St. Louis. On the river, the keelboat’s stern rides dangerously low, catching on submerged trees ("snags"), and two soldiers break discipline by sneaking away without leave.`,
+        perspectiveLabel: `River Engineering & Discipline · WUSTL Timeline`,
+        perspective: `The Missouri River carried massive fallen cottonwood trees. A single underwater snag could rip open a wooden hull hundreds of miles from any repair shop.`,
+        challenge: {
+          type: `dice`,
+          prompt: `River Rapids Roll (+6 bonus pts if you roll 7 or higher on 2d6): Test how smoothly your crew guides the heavy keelboat past submerged timber!`,
+          target: 7
+        },
+        choices: [
+          {
+            key: `A`,
+            text: `Reload the heavy cargo toward the bow to lift the stern over snags, and hold strict court-martial hearings to restore order.`,
+            historical: true,
+            points: 15, supplyDelta: 5, moraleDelta: 0,
+            outcomeTitle: `Historical Choice: Bow-Loaded & Disciplined`,
+            outcomeText: `What Really Happened: Clark redistributed cargo weight forward so the boat wouldn’t wedge on logs, and on May 17 held court hearings (issuing 25–50 lashes) before departing St. Charles on May 21.`
+          },
+          {
+            key: `B`,
+            text: `Leave the heavy cargo stacked at the stern and ignore soldiers wandering off without leave.`,
+            historical: false,
+            points: 4, supplyDelta: -15, moraleDelta: -10,
+            outcomeTitle: `Alternative Choice: Grounded & Divided`,
+            outcomeText: `What Really Happened: Poor balance caused repeated grounding on sandbars and fallen timber, while lax discipline threatened the entire military mission.`
+          },
+          {
+            key: `C`,
+            text: `Dump half the spare gunpowder and tools on shore at St. Charles to lighten the boat.`,
+            historical: false,
+            points: 5, supplyDelta: -20, moraleDelta: -5,
+            outcomeTitle: `Alternative Choice: Critical Shortages Ahead`,
+            outcomeText: `What Really Happened: Dumping supplies just 24 miles into a 7,400-mile journey would leave the Corps unable to hunt or trade on the Great Plains.`
+          }
+        ]
+      },
+      {
+        id: 6, day: 1, date: `May 23–25, 1804`,
+        location: `Tavern Cave & La Charette, Missouri`,
+        coords: [38.6412, -91.1585],
+        miles: 985,
+        title: `Cliff Fall at Tavern Cave & Last Settlement`,
+        description: `Two days out of St. Charles, Lewis climbs a 300-foot limestone cliff at Tavern Cave—and suddenly slips, plunging down the rock face! Two days later, you reach La Charette, the last non-Native settlement on the Missouri River, where fur trader Mr. Louisel offers intelligence about the river ahead.`,
+        perspectiveLabel: `Earlier Travelers · Native & Fur-Trade Networks`,
+        perspective: `As Mandan-Hidatsa historian Marilyn Hudson reminds us, Lewis and Clark were NOT the first outsiders in this region—French, Spanish, and British trappers already traded along well-established Native routes.`,
+        choices: [
+          {
+            key: `A`,
+            text: `Use a knife to arrest the fall, then interview experienced trader Mr. Louisel at La Charette for river notes and maps.`,
+            historical: true,
+            points: 15, supplyDelta: 5, moraleDelta: 5,
+            outcomeTitle: `Historical Choice: Narrow Escape & Local Knowledge`,
+            outcomeText: `What Really Happened: Lewis miraculously caught himself 20 feet into his fall by jamming his knife into the cliff! At La Charette on May 25, they gathered valuable reports from Mr. Louisel before leaving settled U.S. territory.`
+          },
+          {
+            key: `B`,
+            text: `Dismiss Mr. Louisel’s information as rumors and insist on relying only on eastern guesses.`,
+            historical: false,
+            points: 5, supplyDelta: 0, moraleDelta: -5,
+            outcomeTitle: `Alternative Choice: Flying Blind`,
+            outcomeText: `What Really Happened: Every successful explorer depended heavily on intelligence from local fur traders and Indigenous guides who already knew the river’s bends and hazards.`
+          },
+          {
+            key: `C`,
+            text: `Turn back to St. Louis after Lewis’s scary fall at Tavern Cave.`,
+            historical: false,
+            points: 3, supplyDelta: 0, moraleDelta: -15,
+            outcomeTitle: `Alternative Choice: Aborted Mission`,
+            outcomeText: `What Really Happened: Despite constant injuries, sickness, and near-misses, the captains pushed onward and recorded every incident in their journals.`
+          }
+        ]
+      },
+      {
+        id: 7, day: 1, date: `June 4–17, 1804`,
+        location: `Rocheport & Arrow Rock, Missouri`,
+        coords: [39.0642, -92.9463],
+        miles: 1120,
+        title: `Broken Mast, Rattlesnakes & Ticks`,
+        description: `Early June brings nonstop troubles: the keelboat’s mast snaps on June 4, Clark spots painted limestone cliffs and a den of rattlesnakes near Rocheport, and by June 16 swarms of ticks and mosquitoes torment the crew. You encounter a raft of fur trappers coming downriver.`,
+        perspectiveLabel: `Adaptability · WUSTL Timeline`,
+        perspective: `The fur trappers carry buffalo grease and know the language of the Yankton Nakota people upriver—including veteran trader Pierre Dorion, Sr.`,
+        choices: [
+          {
+            key: `A`,
+            text: `Repair the mast, buy 300 pounds of buffalo grease as bug repellent, and recruit interpreter Pierre Dorion, Sr.`,
+            historical: true,
+            points: 15, supplyDelta: 5, moraleDelta: 10,
+            outcomeTitle: `Historical Choice: Practical Solutions on the River`,
+            outcomeText: `What Really Happened: On June 12, the captains bought 300 pounds of buffalo grease to smear against mosquitoes and ticks, and recruited Pierre Dorion, Sr. to translate with Yankton leaders upriver.`
+          },
+          {
+            key: `B`,
+            text: `Ignore the trappers and keep rowing in short sleeves without any repellent or interpreter.`,
+            historical: false,
+            points: 5, supplyDelta: 0, moraleDelta: -10,
+            outcomeTitle: `Alternative Choice: Misery & Silence`,
+            outcomeText: `What Really Happened: Mosquitoes were recorded as one of the Corps’ worst daily enemies, and without interpreters, peaceful talks with Plains nations would have failed.`
+          },
+          {
+            key: `C`,
+            text: `Order the French boatmen ("French Higherlins") to cut their rations in half to speed up travel.`,
+            historical: false,
+            points: 4, supplyDelta: 5, moraleDelta: -15,
+            outcomeTitle: `Alternative Choice: Mutinous Hunger`,
+            outcomeText: `What Really Happened: The French boatmen were already complaining on June 17 that they needed more food because rowing against the Missouri current burned enormous calories.`
+          }
+        ]
+      },
+      {
+        id: 8, day: 1, date: `July 4–12, 1804`,
+        location: `Independence Creek & Leary Site, NE`,
+        coords: [40.0089, -95.4461],
+        miles: 1350,
+        title: `First Fourth of July & Oneota Burial Mounds`,
+        description: `Passing the Kansas River mouth (366 miles from Camp Dubois), the crew celebrates the first Fourth of July west of the Mississippi River by firing a swivel gun and naming Independence Creek. Eight days later, Clark walks inland to the Leary Site in present-day Nebraska and discovers ancient burial mounds built by the Oneota people.`,
+        perspectiveLabel: `Indigenous Heritage · NPS & Native Perspectives`,
+        perspective: `Educator Judy Blue Horse emphasizes that the Plains were never "empty"—civilizations had lived, farmed, built sacred sites, and traded there for centuries before 1804.`,
+        choices: [
+          {
+            key: `A`,
+            text: `Record careful measurements and observations of the Oneota mounds without disturbing the burials, and log the region’s tallgrass prairies.`,
+            historical: true,
+            points: 15, supplyDelta: 0, moraleDelta: 5,
+            outcomeTitle: `Historical Choice: Field Observation & Documentation`,
+            outcomeText: `What Really Happened: Clark carefully observed and noted the Leary Site mounds and surrounding landscape in his journal. Today, the Leary Site is protected as a National Historic Landmark.`
+          },
+          {
+            key: `B`,
+            text: `Dig open the Oneota burial mounds looking for gold or souvenirs to bring back.`,
+            historical: false,
+            points: 2, supplyDelta: 0, moraleDelta: -10,
+            outcomeTitle: `Alternative Choice: Grave Desecration`,
+            outcomeText: `What Really Happened: Desecrating sacred Indigenous burials would have gravely offended neighboring tribes and violated Clark’s role as a careful observer.`
+          },
+          {
+            key: `C`,
+            text: `Skip writing daily journal entries for a few weeks since the tallgrass plains look repetitive.`,
+            historical: false,
+            points: 5, supplyDelta: 0, moraleDelta: 0,
+            outcomeTitle: `Alternative Choice: Lost Historical Record`,
+            outcomeText: `What Really Happened: Historian Donald Jackson noted the Corps were the heaviest writers in exploration history—their daily journals remain priceless records of prairie ecology.`
+          }
+        ]
+      },
+      {
+        id: 9, day: 1, date: `July 30–Aug 3, 1804`,
+        location: `Council Bluff (Fort Atkinson), Nebraska`,
+        coords: [41.4547, -96.0267],
+        miles: 1580,
+        title: `First Formal Council with Otoe & Missouri Chiefs`,
+        description: `At a high bluff overlooking the Missouri River (630+ miles from Camp Dubois), you prepare for the first official diplomatic meeting between the United States and western Native nations—leaders of the Otoe and Missouri tribes. The captains plan to present peace medals and read a speech declaring U.S. authority.`,
+        perspectiveLabel: `Cultural Disconnect · Dr. Theresa Schenck (Blackfeet)`,
+        perspective: `Professor Theresa Schenck notes that many Native leaders did not understand the speech "You have a great white father in Washington, we declare sovereignty over you," because their languages had no word for one ruler controlling all nations.`,
+        choices: [
+          {
+            key: `A`,
+            text: `Hold a respectful council with gifts, peace medals, and clear translation—while recognizing tribes see themselves as independent partners, not subjects.`,
+            historical: true,
+            points: 15, supplyDelta: -5, moraleDelta: 5,
+            outcomeTitle: `Historical Choice: The First Council at Council Bluff`,
+            outcomeText: `What Really Happened: On August 3, 1804, Lewis and Clark met Otoe and Missouri chiefs, exchanged gifts, and handed out peace medals. The tribes welcomed trade goods while largely ignoring claims of Washington’s sovereignty.`
+          },
+          {
+            key: `B`,
+            text: `Fire cannon shots over the council ground to intimidate the chiefs into obeying orders immediately.`,
+            historical: false,
+            points: 3, supplyDelta: -5, moraleDelta: -15,
+            outcomeTitle: `Alternative Choice: Hostile Breakdown`,
+            outcomeText: `What Really Happened: Threats of violence would have turned Plains nations into enemies and cut off the Corps from food and safe passage.`
+          },
+          {
+            key: `C`,
+            text: `Refuse to meet the Otoe and Missouri leaders at all and sneak past their village at midnight.`,
+            historical: false,
+            points: 6, supplyDelta: 0, moraleDelta: -5,
+            outcomeTitle: `Alternative Choice: Missed Diplomacy`,
+            outcomeText: `What Really Happened: Building diplomatic relationships was one of Jefferson’s core orders; avoiding councils bred suspicion.`
+          }
+        ]
+      },
+      {
+        id: 10, day: 1, date: `Aug 20–25, 1804`,
+        location: `Sioux City, IA & Spirit Mound, SD`,
+        coords: [42.4608, -96.3789],
+        miles: 1750,
+        title: `Death of Sergeant Floyd & Walk to Spirit Mound`,
+        description: `Tragedy strikes on August 20: Sergeant Charles Floyd develops severe abdominal pain ("bilious colic") and dies—the first and only member of the Corps to perish on the entire expedition. Five days later, local stories describe Spirit Mound in South Dakota as home to mysterious spirits.`,
+        perspectiveLabel: `Medical Reality · NPS`,
+        perspective: `In 1804, no doctor in the world could safely perform an appendectomy. Despite Lewis’s medical training from Philadelphia, Floyd’s ruptured appendix was fatal.`,
+        choices: [
+          {
+            key: `A`,
+            text: `Bury Sergeant Floyd with full military honors on the bluff, elect Patrick Gass as replacement sergeant, and walk nine miles to study Spirit Mound.`,
+            historical: true,
+            points: 15, supplyDelta: 0, moraleDelta: 0,
+            outcomeTitle: `Historical Choice: Honoring Floyd & Investigating Spirit Mound`,
+            outcomeText: `What Really Happened: They buried Floyd on the Iowa bluff (now Sergeant Floyd Monument), voted for Patrick Gass to take his post, and on August 25 walked nine miles to Spirit Mound, finding breathtaking prairie views.`
+          },
+          {
+            key: `B`,
+            text: `Hold no funeral and forbid the crew from leaving the boats to examine Spirit Mound.`,
+            historical: false,
+            points: 6, supplyDelta: 0, moraleDelta: -10,
+            outcomeTitle: `Alternative Choice: Sinking Morale`,
+            outcomeText: `What Really Happened: Honoring Floyd properly helped the crew grieve together and maintain unity, while scientific curiosity kept minds sharp.`
+          },
+          {
+            key: `C`,
+            text: `Turn the whole expedition around because one soldier died.`,
+            historical: false,
+            points: 3, supplyDelta: 0, moraleDelta: -15,
+            outcomeTitle: `Alternative Choice: Mission Abandoned`,
+            outcomeText: `What Really Happened: Amazingly, out of 33+ people over 28 months of extreme danger, Sergeant Floyd was the only death on the entire expedition.`
+          }
+        ]
+      },
+      {
+        id: 11, day: 1, date: `Aug 27–Sept 8, 1804`,
+        location: `Yankton Territory, South Dakota`,
+        coords: [42.8711, -97.3973],
+        miles: 1900,
+        title: `Yankton Nakota Council & Great Plains Wildlife`,
+        description: `Entering South Dakota, you hold a council with the Yankton Nakota (where Pierre Dorion stays behind to escort chiefs to Washington). Days later on the open plains, the crew encounters a massive town of "barking squirrels" (prairie dogs) and huge herds of bison.`,
+        perspectiveLabel: `Science & Ecology · WUSTL & Native Heritage`,
+        perspective: `The Great Plains teemed with tens of millions of bison that sustained Plains nations for millennia—before later 19th-century overhunting reduced herds to fewer than 300 animals.`,
+        choices: [
+          {
+            key: `A`,
+            text: `Build friendly ties with the Yankton Nakota, document prairie dogs (even catching a live specimen for Jefferson), and hunt bison carefully for fresh meat.`,
+            historical: true,
+            points: 15, supplyDelta: 10, moraleDelta: 10,
+            outcomeTitle: `Historical Choice: Plains Council & New Species`,
+            outcomeText: `What Really Happened: On September 7, the crew poured five barrels of water down a burrow to catch a live prairie dog (which later survived the trip back to Jefferson!), and on September 8 Clark killed his first bison.`
+          },
+          {
+            key: `B`,
+            text: `Hunt dozens of bison purely for sport and leave the meat to rot on the prairie.`,
+            historical: false,
+            points: 2, supplyDelta: -5, moraleDelta: -5,
+            outcomeTitle: `Alternative Choice: Wasteful & Offensive`,
+            outcomeText: `What Really Happened: Wasting bison enraged Plains tribes who depended on the herds respectfully for food, shelter, and clothing.`
+          },
+          {
+            key: `C`,
+            text: `Avoid writing descriptions of prairie dogs or coyotes because eastern scientists won’t care.`,
+            historical: false,
+            points: 5, supplyDelta: 0, moraleDelta: 0,
+            outcomeTitle: `Alternative Choice: Incomplete Science`,
+            outcomeText: `What Really Happened: Lewis and Clark’s journals gave eastern Americans their first detailed scientific descriptions of coyotes, prairie dogs, pronghorns, and grizzly bears.`
+          }
+        ]
+      },
+      {
+        id: 12, day: 1, date: `Sept 25, 1804`,
+        location: `Bad River Mouth (Pierre, South Dakota)`,
+        coords: [44.3683, -100.3510],
+        miles: 2150,
+        title: `Standoff with the Teton Lakota`,
+        description: `Near present-day Pierre, South Dakota, Teton Lakota warriors intercept the expedition. They control river trade here and demand one of your boats—or substantial toll gifts—before letting you pass upriver. Warriors grab the pirogue’s tow rope, and Clark draws his sword while swivel guns are aimed!`,
+        perspectiveLabel: `Indigenous Trade Control · WUSTL Timeline`,
+        perspective: `The Teton Lakota were a powerful nation guarding their Missouri River commerce. Showing arrogance or firing first could wipe out the entire 40-person Corps in minutes.`,
+        choices: [
+          {
+            key: `A`,
+            text: `Stand firm without firing first, and work with Lakota Chief Black Buffalo to calm tensions and negotiate safe passage.`,
+            historical: true,
+            points: 15, supplyDelta: -5, moraleDelta: 5,
+            outcomeTitle: `Historical Choice: De-escalation by Chief Black Buffalo`,
+            outcomeText: `What Really Happened: Both sides stood on the brink of bloodshed on September 25, 1804, until Teton Lakota Chief Black Buffalo stepped in, calmed his warriors, and prevented a battle—allowing the Corps to pass safely after a tense few days.`
+          },
+          {
+            key: `B`,
+            text: `Order the crew to fire the keelboat’s cannon directly into the crowd on shore.`,
+            historical: false,
+            points: 0, supplyDelta: -20, moraleDelta: -25,
+            outcomeTitle: `Alternative Choice: Catastrophic War`,
+            outcomeText: `What Really Happened: Firing on the Teton Lakota would have triggered overwhelming retaliation—saving the Corps only happened because restraint and Chief Black Buffalo’s leadership prevailed.`
+          },
+          {
+            key: `C`,
+            text: `Surrender the main keelboat and all guns to avoid any argument.`,
+            historical: false,
+            points: 3, supplyDelta: -30, moraleDelta: -15,
+            outcomeTitle: `Alternative Choice: Stranded on Foot`,
+            outcomeText: `What Really Happened: Giving up the main keelboat would have ended the mission before reaching North Dakota.`
+          }
+        ]
+      },
+      {
+        id: 13, day: 1, date: `Oct 13–27, 1804`,
+        location: `Knife River Villages, North Dakota`,
+        coords: [47.3267, -101.3853],
+        miles: 2510,
+        title: `Grizzly Bears & the Mandan-Hidatsa Trade Hub`,
+        description: `After handling a brief mutiny by Private John Newman on October 13 and sighting their first terrifying grizzly bear on October 20, the expedition arrives at the Mandan and Hidatsa earth-lodge villages on October 27. Thousands of people live here—making these villages larger than Washington, D.C.!`,
+        perspectiveLabel: `A Bustling Civilization · Marilyn Hudson (Mandan-Hidatsa)`,
+        perspective: `The Knife River villages were the center of an enormous trade network stretching north to Hudson Bay and south toward Latin America—connected to Spanish, French, and British traders long before Lewis and Clark arrived.`,
+        choices: [
+          {
+            key: `A`,
+            text: `Treat the Mandan and Hidatsa villages with respect as sovereign hosts, trade fairly for corn and squash, and ask permission to winter nearby.`,
+            historical: true,
+            points: 15, supplyDelta: 10, moraleDelta: 10,
+            outcomeTitle: `Historical Choice: Welcomed as Trading Partners`,
+            outcomeText: `What Really Happened: The Mandan and Hidatsa welcomed the expedition, traded vital corn, beans, and squash, and allowed them to construct Fort Mandan nearby.`
+          },
+          {
+            key: `B`,
+            text: `Set up camp 50 miles away in empty prairie and refuse to trade with the villages.`,
+            historical: false,
+            points: 3, supplyDelta: -20, moraleDelta: -20,
+            outcomeTitle: `Alternative Choice: Freezing & Starving`,
+            outcomeText: `What Really Happened: Temperatures soon plunged to 45 degrees below zero. Without Mandan and Hidatsa guidance and food, the Corps would have perished.`
+          },
+          {
+            key: `C`,
+            text: `Demand that the Mandan hand over their lodges and winter grain without payment.`,
+            historical: false,
+            points: 0, supplyDelta: -15, moraleDelta: -20,
+            outcomeTitle: `Alternative Choice: Outnumbered & Rejected`,
+            outcomeText: `What Really Happened: The Mandan and Hidatsa villages outnumbered the small Corps by more than a hundred to one; peaceful trade was the only viable path.`
+          }
+        ]
+      },
+      {
+        id: 14, day: 1, date: `Nov 1804–Feb 1805`,
+        location: `Fort Mandan, North Dakota`,
+        coords: [47.2725, -101.2981],
+        miles: 2520,
+        title: `45-Below Winter, York & Recruiting Sacagawea`,
+        description: `As you build Fort Mandan six miles south of Big Hidatsa Village, winter temperatures plummet to -45°F. Mandan and Hidatsa neighbors teach your crew how to hunt in deep snow and which wood burns best. Meanwhile, French-Canadian trader Toussaint Charbonneau offers to guide you west—along with his young Lemhi Shoshone wife, Sacagawea, who gives birth to baby Jean Baptiste ("Pomp") on February 11, 1805.`,
+        perspectiveLabel: `Indigenous Knowledge & Dual Histories · NPS & Cassi Rench`,
+        perspective: `Cassi Rench (Mandan-Hidatsa) notes: "They wouldn’t have made it if we hadn’t been here to show them how to hunt and what wood to chop." Meanwhile, Lemhi Shoshone and Hidatsa oral histories preserve different accounts of Sacagawea’s childhood capture and return.`,
+        choices: [
+          {
+            key: `A`,
+            text: `Learn winter survival from the Mandan & Hidatsa, let York’s goodwill build community ties, and hire Charbonneau WITH Sacagawea and baby Pomp.`,
+            historical: true,
+            points: 15, supplyDelta: 10, moraleDelta: 10,
+            outcomeTitle: `Historical Choice: Surviving Winter & Enlisting Sacagawea`,
+            outcomeText: `What Really Happened: Mandan and Hidatsa neighbors kept the Corps alive all winter. Hiring Charbonneau brought 16- or 17-year-old Sacagawea—whose Shoshone language and peaceful presence with a baby would prove priceless.`
+          },
+          {
+            key: `B`,
+            text: `Hire Toussaint Charbonneau alone and tell Sacagawea and her baby to stay behind because a newborn will slow you down.`,
+            historical: false,
+            points: 4, supplyDelta: 0, moraleDelta: -10,
+            outcomeTitle: `Alternative Choice: Fatal Mistake Before the Rockies`,
+            outcomeText: `What Really Happened: Clark wrote that "a woman with a party of men is a token of peace." Without Sacagawea, the Corps could not have spoken with the Shoshone or obtained horses to cross the Rockies.`
+          },
+          {
+            key: `C`,
+            text: `Lock the fort gates all winter and refuse outside visitors or firewood advice.`,
+            historical: false,
+            points: 3, supplyDelta: -15, moraleDelta: -15,
+            outcomeTitle: `Alternative Choice: Frostbite & Famine`,
+            outcomeText: `What Really Happened: Even with help, men suffered severe frostbite; without Mandan blacksmith trades and food, Fort Mandan would have been a graveyard.`
+          }
+        ]
+      },
+      {
+        id: 15, day: 1, date: `Mar–April 7, 1805`,
+        location: `Fort Mandan Departure (Day 1 Finale)`,
+        coords: [47.3410, -101.4300],
+        miles: 2530,
+        title: `Native-Drawn Maps & Sending Specimens to Jefferson`,
+        description: `Spring ice breaks in early April 1805! Before leaving Fort Mandan for the uncharted Rockies, Mandan and Hidatsa leaders draw you detailed maps showing how the Missouri River curves up to the Great Falls. You also need to decide what to do with the heavy keelboat and crates of specimens, maps, and journals collected so far.`,
+        perspectiveLabel: `Indigenous Cartography · Marilyn Hudson`,
+        perspective: `"As a school boy, you probably thought of Lewis and Clark chopping their way through a jungle," Marilyn Hudson says. "Our tribe drew them maps and told them, 'This is how you go up the Missouri to the Great Falls.'"` ,
+        choices: [
+          {
+            key: `A`,
+            text: `Study the Mandan-Hidatsa river maps, switch into lighter canoes for 33 travelers (including Sacagawea & Pomp), and send the keelboat back to St. Louis with Jefferson’s specimens.`,
+            historical: true,
+            points: 15, supplyDelta: 5, moraleDelta: 10,
+            outcomeTitle: `Historical Choice: The Great Shipment & Westward Launch`,
+            outcomeText: `What Really Happened: On April 7, 1805, a return crew took the keelboat downriver carrying pelts, skeletons, plants, minerals, maps, journals, and even a live prairie dog to Washington—while 31 men, Sacagawea, and baby Pomp paddled west into history!`
+          },
+          {
+            key: `B`,
+            text: `Drag the giant 55-foot keelboat up shallow mountain streams instead of switching to canoes.`,
+            historical: false,
+            points: 4, supplyDelta: -15, moraleDelta: -10,
+            outcomeTitle: `Alternative Choice: Blocked by Shallow Waters`,
+            outcomeText: `What Really Happened: The heavy keelboat could never navigate the shallow, rocky upper Missouri; agile dugout canoes and pirogues were essential.`
+          },
+          {
+            key: `C`,
+            text: `Keep all journals and maps in one canoe without sending any progress report back to President Jefferson.`,
+            historical: false,
+            points: 6, supplyDelta: 0, moraleDelta: -5,
+            outcomeTitle: `Alternative Choice: Presumed Lost`,
+            outcomeText: `What Really Happened: Sending the Fort Mandan shipment gave Jefferson crucial proof of the expedition’s success (it reached Washington in August 1805) and preserved Year 1’s journals.`
+          }
+        ]
+      },
+
+      // ==================== DAY 2: SPRING 1805 - SEPT 1806 ====================
+      {
+        id: 16, day: 2, date: `April 25–May 14, 1805`,
+        location: `Fort Union & Upper Missouri, MT`,
+        coords: [47.9972, -104.0414],
+        miles: 3180,
+        title: `Capsized Canoe! Sacagawea Saves the Journals`,
+        description: `Passing the Yellowstone River confluence (Fort Union) and reaching 2,000 miles from camp by May 3, a sudden gale hits on May 14! Charbonneau panics at the tiller of the white pirogue, tipping the boat sideways as waves pour in—sending scientific instruments, medicine, and the expedition’s irreplaceable journals floating into the rushing Missouri!`,
+        perspectiveLabel: `Courage Under Pressure · NPS & WUSTL`,
+        perspective: `While soldiers shouted and Charbonneau froze in fear, 17-year-old Sacagawea—carrying baby Pomp on her back—kept her wits and acted faster than anyone on board.`,
+        choices: [
+          {
+            key: `A`,
+            text: `Follow Sacagawea’s lead: reach into the freezing current to rescue the floating journals, compasses, and medicine chest before bailing out the boat.`,
+            historical: true,
+            points: 15, supplyDelta: 5, moraleDelta: 10,
+            outcomeTitle: `Historical Choice: Sacagawea Saves the Expedition Record`,
+            outcomeText: `What Really Happened: Sacagawea calmly fished almost every drifting article—including the journals and navigation instruments—out of the river! Lewis praised her "fortitude and resolution," and the captains named a creek in Montana after her.`
+          },
+          {
+            key: `B`,
+            text: `Cut the baggage loose and let the journals sink so the pirogue floats higher.`,
+            historical: false,
+            points: 3, supplyDelta: -20, moraleDelta: -10,
+            outcomeTitle: `Alternative Choice: Erased History`,
+            outcomeText: `What Really Happened: Losing the instruments and journals would have ruined Jefferson’s scientific mission halfway across the continent.`
+          },
+          {
+            key: `C`,
+            text: `Abandon the pirogue completely and swim for the far bank.`,
+            historical: false,
+            points: 4, supplyDelta: -15, moraleDelta: -10,
+            outcomeTitle: `Alternative Choice: Stranded Crew`,
+            outcomeText: `What Really Happened: Calm teamwork and Sacagawea’s quick hands saved both the boat and its priceless cargo.`
+          }
+        ]
+      },
+      {
+        id: 17, day: 2, date: `May 29–June 8, 1805`,
+        location: `Slaughter River & Marias Fork, MT`,
+        coords: [47.9347, -110.4644],
+        miles: 3750,
+        title: `The Great River Fork Dilemma`,
+        description: `After camping near Slaughter River (where they find the remains of over 100 bison driven over a cliff), the Corps hits a massive puzzle at 2,508 miles on June 2: the river splits into two nearly equal branches! Nearly every soldier believes the muddy north fork is the Missouri, because it looks like the lower river.`,
+        perspectiveLabel: `Observation vs. Assumption · WUSTL Timeline`,
+        perspective: `Taking the wrong fork toward Canada would waste an entire summer and trap the Corps in winter before reaching the Rocky Mountains.`,
+        choices: [
+          {
+            key: `A`,
+            text: `Halt for six days to scout both forks carefully—and choose the clear, rocky south fork because it flows straight from the snowy Rockies.`,
+            historical: true,
+            points: 15, supplyDelta: -5, moraleDelta: 5,
+            outcomeTitle: `Historical Choice: Trusting Evidence Over Majority Guess`,
+            outcomeText: `What Really Happened: Even though the entire crew disagreed with them, Lewis and Clark deduced the clear south fork was the true Missouri (naming the north fork the Marias River). On June 13, Lewis heard the roar of the Great Falls—proving the captains right!`
+          },
+          {
+            key: `B`,
+            text: `Go with the crew’s vote and rush up the muddy north fork without scouting first.`,
+            historical: false,
+            points: 3, supplyDelta: -15, moraleDelta: -15,
+            outcomeTitle: `Alternative Choice: Dead End in Northern Plains`,
+            outcomeText: `What Really Happened: The north fork (Marias River) dead-ends far short of the mountain passes needed to reach the Shoshone and Columbia River.`
+          },
+          {
+            key: `C`,
+            text: `Split the small crew permanently so half go north and half go south.`,
+            historical: false,
+            points: 5, supplyDelta: -10, moraleDelta: -10,
+            outcomeTitle: `Alternative Choice: Divided & Weakened`,
+            outcomeText: `What Really Happened: Taking six days to scout together kept the Corps united and preserved their strength.`
+          }
+        ]
+      },
+      {
+        id: 18, day: 2, date: `June 13–July 14, 1805`,
+        location: `Great Falls Portage, Montana`,
+        coords: [47.5053, -111.3008],
+        miles: 3920,
+        title: `18 Miles of Prickly Pear & Thunderstorms`,
+        description: `The Great Falls of the Missouri—five massive waterfalls stretching miles—block all river travel! You must haul thousands of pounds of gear and dugout canoes overland across 18 miles of blistering heat, hailstorms, prickly pear cactus spines, and grizzly bears. Meanwhile, Lewis’s collapsible iron boat frame fails to stay waterproof.`,
+        perspectiveLabel: `Endurance & Hardship · NPS & WUSTL`,
+        perspective: `What the captains hoped would take 2 days stretched into a brutal month-long ordeal (June 16–July 14) that injured several crew members and wore out moccasins daily.`,
+        challenge: {
+          type: `dice`,
+          prompt: `Portage Endurance Roll (+6 bonus pts if you roll 6 or higher on 2d6): Can your wagon-wheels and crew survive the cactus-covered 18-mile haul?`,
+          target: 6
+        },
+        choices: [
+          {
+            key: `A`,
+            text: `Build makeshift wooden wagons from cottonwood trunks, double-sole moccasins against cactus, cache extra gear, and carve new wooden dugouts above the falls.`,
+            historical: true,
+            points: 15, supplyDelta: -10, moraleDelta: -5,
+            outcomeTitle: `Historical Choice: Cottonwood Wheels & Fresh Dugouts`,
+            outcomeText: `What Really Happened: When Lewis’s iron-frame boat ("The Experiment") sank because pine pitch wouldn’t seal in the cold water without birch bark, the crew buried it, felled cottonwoods for new canoes, and completed the grueling 18-mile portage.`
+          },
+          {
+            key: `B`,
+            text: `Try to paddle the loaded canoes straight over the cliffs and rapids of the Great Falls.`,
+            historical: false,
+            points: 0, supplyDelta: -25, moraleDelta: -20,
+            outcomeTitle: `Alternative Choice: Smashed on the Rocks`,
+            outcomeText: `What Really Happened: The Great Falls drop hundreds of feet over jagged rock ledges; overland portage was the only way past.`
+          },
+          {
+            key: `C`,
+            text: `Spend two more months waiting for spare rubber sealant from St. Louis to fix the iron boat.`,
+            historical: false,
+            points: 3, supplyDelta: -10, moraleDelta: -15,
+            outcomeTitle: `Alternative Choice: Trapped by Winter`,
+            outcomeText: `What Really Happened: Nobody was coming from St. Louis; abandoning the failed iron boat quickly saved their season.`
+          }
+        ]
+      },
+      {
+        id: 19, day: 2, date: `July 25–Aug 8, 1805`,
+        location: `Three Forks & Beaverhead Rock, MT`,
+        coords: [45.3883, -112.4606],
+        miles: 4320,
+        title: `Three Forks & Sacagawea Recognizes Beaverhead Rock`,
+        description: `Passing Tower Rock into the Rockies, you reach the Three Forks of the Missouri on July 25—over 2,500 miles from your starting point—and follow the westernmost tributary (the Jefferson River). By August 8, shallow rapids force men to drag canoes barefoot over sharp stones. Suddenly, Sacagawea points to a tall cliff shaped like a swimming beaver!`,
+        perspectiveLabel: `Memory & Homeland · NPS Sacagawea Biography`,
+        perspective: `Beaverhead Rock stood near the place where Sacagawea had been kidnapped around age 11 or 12. Even after years away, she remembered the landmarks of her Lemhi Shoshone homeland.`,
+        choices: [
+          {
+            key: `A`,
+            text: `Trust Sacagawea’s recognition of Beaverhead Rock, keep pushing up the Jefferson River, and send scouts ahead on foot to locate the Shoshone for horses.`,
+            historical: true,
+            points: 15, supplyDelta: 0, moraleDelta: 10,
+            outcomeTitle: `Historical Choice: Guided by Sacagawea’s Memory`,
+            outcomeText: `What Really Happened: Sacagawea reassured the exhausted captains that her Shoshone people spent summers just beyond those passes—giving the Corps hope that horses were finally within reach.`
+          },
+          {
+            key: `B`,
+            text: `Ignore Sacagawea’s landmark recognition and turn back to follow the Gallatin River instead.`,
+            historical: false,
+            points: 3, supplyDelta: -10, moraleDelta: -15,
+            outcomeTitle: `Alternative Choice: Missing the Shoshone`,
+            outcomeText: `What Really Happened: Leaving the Jefferson River would have steered them away from Lemhi Pass and doomed their chances of finding horses before autumn snows.`
+          },
+          {
+            key: `C`,
+            text: `Decide to build another fort here in August and give up reaching the Pacific this year.`,
+            historical: false,
+            points: 5, supplyDelta: -5, moraleDelta: -10,
+            outcomeTitle: `Alternative Choice: Lost Momentum`,
+            outcomeText: `What Really Happened: Reaching the Pacific before winter meant pushing forward immediately to meet the Shoshone.`
+          }
+        ]
+      },
+      {
+        id: 20, day: 2, date: `Aug 11–17, 1805`,
+        location: `Lemhi Pass & Shoshone Camp, ID/MT`,
+        coords: [44.9746, -113.4452],
+        miles: 4510,
+        title: `Over the Continental Divide & The Shoshone Council`,
+        description: `On August 12, Lewis crosses the Continental Divide at Lemhi Pass—expecting to look down at a gentle river sloping to the Pacific. Instead, he sees endless rows of jagged, snow-capped mountains! Without Shoshone horses, the Corps cannot go forward. On August 17, you sit down in council with Shoshone Chief Cameahwait, and Sacagawea steps forward to translate.`,
+        perspectiveLabel: `A Joyful Reunion · NPS`,
+        perspective: `As Sacagawea began translating, she realized Chief Cameahwait was her own brother! Through her tears and translation, the Corps transformed wary strangers into allies.`,
+        choices: [
+          {
+            key: `A`,
+            text: `Trade axes, beads, and coats fairly with Chief Cameahwait for horses, and hire Shoshone elder Old Toby to guide you through the mountains.`,
+            historical: true,
+            points: 15, supplyDelta: 15, moraleDelta: 15,
+            outcomeTitle: `Historical Choice: Horses & Old Toby’s Guidance`,
+            outcomeText: `What Really Happened: Sacagawea’s emotional reunion with her brother Chief Cameahwait sealed friendship. The Shoshone traded 29 vital horses and provided Old Toby, who knew the secret mountain trails around impassable canyons.`
+          },
+          {
+            key: `B`,
+            text: `Try to carry all cargo across the Rockies on foot without trading for Shoshone horses.`,
+            historical: false,
+            points: 2, supplyDelta: -20, moraleDelta: -20,
+            outcomeTitle: `Alternative Choice: Impossible Climb`,
+            outcomeText: `What Really Happened: Even with 29 horses and Old Toby guiding them, crossing the Bitterroot Mountains nearly starved the Corps to death.`
+          },
+          {
+            key: `C`,
+            text: `Attempt to seize horses from the Shoshone camp without paying or translating.`,
+            historical: false,
+            points: 0, supplyDelta: -25, moraleDelta: -25,
+            outcomeTitle: `Alternative Choice: Surrounded in the Mountains`,
+            outcomeText: `What Really Happened: The Shoshone were expert horsemen on their home terrain; peaceful diplomacy through Sacagawea was the only reason the Corps survived.`
+          }
+        ]
+      },
+      {
+        id: 21, day: 2, date: `Sept 1–22, 1805`,
+        location: `Travelers’ Rest & Lolo Trail (Bitterroots)`,
+        coords: [46.6350, -114.6611],
+        miles: 4780,
+        title: `Starvation on the Bitterroot Lolo Trail`,
+        description: `After resting two days at Travelers’ Rest in Montana, you climb the 200-mile Lolo Trail across the Bitterroot Mountains in mid-September. Early snowstorms bury the trail! Game vanishes completely, horses slip down icy slopes, and the men are starving—eating "portable soup" (dried glue-like paste), tallow candles, and even one of their colts.`,
+        perspectiveLabel: `Human Limits · WUSTL Timeline`,
+        perspective: `The Lolo Trail was an ancient Nez Perce travel corridor across the mountains—still treacherous in September snowstorms without local food stores.`,
+        choices: [
+          {
+            key: `A`,
+            text: `Follow Old Toby steadily through the snow, ration every scrap of food, and send Clark ahead with hunters to reach the Nez Perce on the western plains.`,
+            historical: true,
+            points: 15, supplyDelta: -10, moraleDelta: -5,
+            outcomeTitle: `Historical Choice: Surviving the Lolo Trail`,
+            outcomeText: `What Really Happened: Half-starved and frostbitten, Clark’s advance party stumbled out of the mountains onto Weippe Prairie between September 20 and 22—where Nez Perce generosity saved their lives.`
+          },
+          {
+            key: `B`,
+            text: `Leave the Lolo Trail to follow the raging Salmon River canyon instead.`,
+            historical: false,
+            points: 2, supplyDelta: -15, moraleDelta: -15,
+            outcomeTitle: `Alternative Choice: Trapped in Impassable Gorges`,
+            outcomeText: `What Really Happened: Clark had already scouted the Salmon River earlier and seen sheer cliffs ("The River of No Return") that no boat or horse could pass.`
+          },
+          {
+            key: `C`,
+            text: `Stop halfway up the snowy ridge and wait for spring without food.`,
+            historical: false,
+            points: 0, supplyDelta: -25, moraleDelta: -25,
+            outcomeTitle: `Alternative Choice: Frozen in the Passes`,
+            outcomeText: `What Really Happened: Deep winter snows bury the Bitterroots under 10+ feet; only pressing forward onto Weippe Prairie saved them.`
+          }
+        ]
+      },
+      {
+        id: 22, day: 2, date: `Sept 20–Oct 7, 1805`,
+        location: `Weippe Prairie & Nez Perce Lands, ID`,
+        coords: [46.3785, -115.9412],
+        miles: 4920,
+        title: `Saved by the Nez Perce`,
+        description: `Emerging weak and skeletal onto Weippe Prairie, you meet the Nez Perce (Nimiipuu). They offer dried Pacific salmon and camas root bread! Your starving men eat eagerly—and immediately fall violently ill from eating rich food too fast. Now you need canoes to float down to the Pacific, plus someone trustworthy to guard your horses until spring.`,
+        perspectiveLabel: `Indigenous Stewardship · Judy Blue Horse & NPS`,
+        perspective: `Nez Perce chiefs Twisted Hair and Tetoharsky not only fed the starving explorers—they drew maps of the river ahead, showed them how to hollow out pine canoes using fire, and safely wintered the Corps’ horses!`,
+        choices: [
+          {
+            key: `A`,
+            text: `Recover slowly with Nez Perce food, learn their fire-hollowing method for dugout canoes, and entrust your branded horses to Chief Twisted Hair until spring.`,
+            historical: true,
+            points: 15, supplyDelta: 15, moraleDelta: 15,
+            outcomeTitle: `Historical Choice: Nez Perce Friendship & Canoes`,
+            outcomeText: `What Really Happened: On October 7, 1805, the Corps launched five fire-hollowed canoes down the Clearwater River with Twisted Hair and Tetoharsky guiding them. Every spring horse was faithfully cared for and returned in 1806!`
+          },
+          {
+            key: `B`,
+            text: `Refuse to leave the horses with the Nez Perce and try to float 29 horses down the river rapids on rafts.`,
+            historical: false,
+            points: 3, supplyDelta: -15, moraleDelta: -10,
+            outcomeTitle: `Alternative Choice: Sunk in the Rapids`,
+            outcomeText: `What Really Happened: Trusting the Nez Perce to care for the horses was essential—and proves how deeply the Corps relied on Native integrity.`
+          },
+          {
+            key: `C`,
+            text: `Spend weeks chopping canoes with blunt axes instead of learning the Nez Perce burning technique.`,
+            historical: false,
+            points: 6, supplyDelta: -5, moraleDelta: -5,
+            outcomeTitle: `Alternative Choice: Exhausted Carpenters`,
+            outcomeText: `What Really Happened: Already weak from illness, burning out logs—the Nez Perce method—saved huge energy and got them on the water before November.`
+          }
+        ]
+      },
+      {
+        id: 23, day: 2, date: `Oct 16–25, 1805`,
+        location: `Columbia River & Rock Fort Campsite, OR`,
+        coords: [45.6012, -121.1842],
+        miles: 5340,
+        title: `Shooting the Columbia Rapids & Plateau Trade`,
+        description: `Sweeping out of the Snake River onto the mighty Columbia River on October 16 (3,714 miles from Camp Dubois), you enter a densely populated corridor of Plateau Indian villages drying thousands of pounds of salmon. On October 25, you camp inside a fort-like basalt outcropping known as Rock Fort Campsite.`,
+        perspectiveLabel: `A Living River World · NPS & Native Perspectives`,
+        perspective: `Educator Judy Blue Horse reminds students that Columbia River fishing sites were ancient centers of abundance—sites later drowned by 20th-century dams that still threaten Pacific salmon today.`,
+        choices: [
+          {
+            key: `A`,
+            text: `Trade peacefully with Plateau nations for dried salmon and dogs (avoiding salted pork), and let Sacagawea’s presence signal peaceful intent.`,
+            historical: true,
+            points: 15, supplyDelta: 10, moraleDelta: 5,
+            outcomeTitle: `Historical Choice: Peaceful Passage Down the Columbia`,
+            outcomeText: `What Really Happened: Seeing Sacagawea and her baby immediately reassured Columbia River villages that the armed men were not a war party. Careful portaging and trade carried them safely past Celilo Falls and The Dalles.`
+          },
+          {
+            key: `B`,
+            text: `Raid Plateau salmon drying racks instead of trading beads and tools.`,
+            historical: false,
+            points: 0, supplyDelta: -20, moraleDelta: -20,
+            outcomeTitle: `Alternative Choice: Blocked at the Gorge`,
+            outcomeText: `What Really Happened: Hundreds of skilled river traders controlled the narrow Columbia Gorge; peaceful trade was essential.`
+          },
+          {
+            key: `C`,
+            text: `Shoot all narrow Columbia waterfalls blindly without scouting the rapids from shore.`,
+            historical: false,
+            points: 4, supplyDelta: -15, moraleDelta: -10,
+            outcomeTitle: `Alternative Choice: Capsized in the Gorge`,
+            outcomeText: `What Really Happened: The captains scouted the fiercest rapids ("Short Narrows" and "Long Narrows") and portaged fragile cargo around the worst drops.`
+          }
+        ]
+      },
+      {
+        id: 24, day: 2, date: `Nov 7–18, 1805`,
+        location: `Chinook Point & Cape Disappointment, WA`,
+        coords: [46.2755, -124.0517],
+        miles: 5620,
+        title: `"Ocian in View!" Reaching the Pacific`,
+        description: `On November 7, the fog parts and Clark writes joyfully in his journal: "Ocian in view! O! the joy"—though it is actually the wide mouth of the Columbia, still 20 miles from open sea! Violent November storms trap the canoes along rocky cliffs until November 15–18, when the Corps reaches Chinook Point and Cape Disappointment (4,162 miles from St. Louis).`,
+        perspectiveLabel: `Shared Milestone · NPS`,
+        perspective: `Passing the furthest point mapped by British Captain George Vancouver in 1792, the entire Corps—soldiers, York, and Sacagawea—had crossed the continent.`,
+        choices: [
+          {
+            key: `A`,
+            text: `Wait out the dangerous tidal swells safely on shore, then explore Cape Disappointment and map the Pacific coastline carefully.`,
+            historical: true,
+            points: 15, supplyDelta: 0, moraleDelta: 15,
+            outcomeTitle: `Historical Choice: Safely Reaching the Pacific`,
+            outcomeText: `What Really Happened: Storm waves pinned the expedition down for days, but patience kept everyone alive. By November 18, Lewis and Clark stood at Cape Disappointment looking over the Pacific Ocean.`
+          },
+          {
+            key: `B`,
+            text: `Launch wooden dugout canoes straight into 12-foot ocean storm swells without waiting.`,
+            historical: false,
+            points: 2, supplyDelta: -20, moraleDelta: -15,
+            outcomeTitle: `Alternative Choice: Swamped in the Surf`,
+            outcomeText: `What Really Happened: Even hardened river men were terrified of the Pacific tide swells; waiting out the storm saved their canoes.`
+          },
+          {
+            key: `C`,
+            text: `Immediately turn around the next morning to hike back across the snowy Rockies in December.`,
+            historical: false,
+            points: 0, supplyDelta: -20, moraleDelta: -20,
+            outcomeTitle: `Alternative Choice: Frozen in Mid-Winter`,
+            outcomeText: `What Really Happened: Returning in late November was impossible; building a coastal winter fort was the only safe plan.`
+          }
+        ]
+      },
+      {
+        id: 25, day: 2, date: `Nov 24, 1805`,
+        location: `Mouth of the Columbia River`,
+        coords: [46.1338, -123.8781],
+        miles: 5640,
+        title: `The Historic Vote: Where to Spend the Winter?`,
+        description: `Before winter sets in, you must pick a site for winter quarters: stay on the stormy north shore (Chinook side), move upriver, or cross to the south bank (present-day Oregon) where elk are plentiful. In an extraordinary decision for 1805, Lewis and Clark ask EVERY member of the expedition to vote—including York and Sacagawea!`,
+        perspectiveLabel: `Every Voice Counted · NPS`,
+        perspective: `Decades before women or African Americans had the legal right to vote in the United States, both York (an enslaved Black man) and Sacagawea (an Indigenous woman) cast votes in this expedition council.`,
+        choices: [
+          {
+            key: `A`,
+            text: `Hold a full vote of all members—including York and Sacagawea—and cross to the south bank where elk and wapato roots are abundant.`,
+            historical: true,
+            points: 15, supplyDelta: 10, moraleDelta: 15,
+            outcomeTitle: `Historical Choice: Building Fort Clatsop`,
+            outcomeText: `What Really Happened: The party voted to cross to the south bank! Sacagawea specifically voted for a spot where "plenty of potas [wapato roots]" grew. Between December 7 and December 25, they built Fort Clatsop.`
+          },
+          {
+            key: `B`,
+            text: `Let only the two captains decide in secret and exclude York and Sacagawea from the discussion.`,
+            historical: false,
+            points: 6, supplyDelta: 0, moraleDelta: -10,
+            outcomeTitle: `Alternative Choice: Ignoring Hard-Won Equality on the Trail`,
+            outcomeText: `What Really Happened: By November 1805, shared survival had earned every expedition member a voice in choosing winter camp.`
+          },
+          {
+            key: `C`,
+            text: `Camp right on the exposed, windswept ocean beach with no shelter or elk herds.`,
+            historical: false,
+            points: 4, supplyDelta: -15, moraleDelta: -15,
+            outcomeTitle: `Alternative Choice: Starving in the Surf`,
+            outcomeText: `What Really Happened: Sheltered timber near elk herds at Fort Clatsop was vital to surviving the wet Oregon coast.`
+          }
+        ]
+      },
+      {
+        id: 26, day: 2, date: `Winter 1805–1806`,
+        location: `Fort Clatsop, Oregon`,
+        coords: [46.1342, -123.8794],
+        miles: 5645,
+        title: `106 Days of Rain, a Whale & Chief Coboway`,
+        description: `Winter at Fort Clatsop is relentlessly wet: Patrick Gass records only 12 days without rain from November 4 to March 25! In January, word arrives that a giant whale has washed ashore miles away. Sacagawea—who has never yet seen the open ocean—insists on coming along to see the "monstrous fish." Meanwhile, Clark works indoors compiling a master map from Fort Mandan to the Pacific.`,
+        perspectiveLabel: `Sacagawea Sees the Ocean & Clatsop Aid · NPS & WUSTL`,
+        perspective: `Clatsop Chief Coboway traded vital food and local knowledge with the Corps all winter. When the expedition departed in March, Lewis and Clark gifted Fort Clatsop to Chief Coboway in gratitude.`,
+        challenge: {
+          type: `cipher`,
+          prompt: `Winter Journal Decipher Bonus (+8 pts): Decode the exact number of clear, sunny days Patrick Gass recorded between Nov 4 and March 25 (shift-by-1: B→A):`,
+          encoded: `POMZ TJY EBZT`,
+          hint: `Hint: Three words starting with ONLY...`,
+          answer: `ONLY SIX DAYS`
+        },
+        choices: [
+          {
+            key: `A`,
+            text: `Honor Sacagawea’s request to see the ocean and whale, compile Clark’s master map, and gift Fort Clatsop to Clatsop Chief Coboway when leaving on March 23.`,
+            historical: true,
+            points: 15, supplyDelta: 5, moraleDelta: 10,
+            outcomeTitle: `Historical Choice: Master Map & Gratitude to Chief Coboway`,
+            outcomeText: `What Really Happened: Lewis wrote that Sacagawea argued fairly that she had traveled far and deserved to see the ocean and whale! Clark finished a master map that guided future travelers, and on March 23, 1806 they handed Fort Clatsop to Chief Coboway.`
+          },
+          {
+            key: `B`,
+            text: `Tell Sacagawea she must stay behind in camp to mend clothes while the men go see the whale.`,
+            historical: false,
+            points: 5, supplyDelta: 0, moraleDelta: -10,
+            outcomeTitle: `Alternative Choice: Unfair Exclusion`,
+            outcomeText: `What Really Happened: Clark agreed Sacagawea had earned the trip, and seeing the Pacific and whale was a highlight of her journey.`
+          },
+          {
+            key: `C`,
+            text: `Burn Fort Clatsop to the ground on March 23 so no local people can use the timber.`,
+            historical: false,
+            points: 2, supplyDelta: 0, moraleDelta: -5,
+            outcomeTitle: `Alternative Choice: Ungrateful Departure`,
+            outcomeText: `What Really Happened: Gifting the fort to Chief Coboway acknowledged how much Clatsop trade had helped them survive.`
+          }
+        ]
+      },
+      {
+        id: 27, day: 2, date: `Mar 23–May 1806`,
+        location: `Travois Road, WA & Camp Chopunnish, ID`,
+        coords: [46.2244, -116.0128],
+        miles: 6180,
+        title: `Timing the Snowmelt at Camp Chopunnish`,
+        description: `Paddling back up the Columbia and crossing near Travois Road in the Blue Mountains foothills in May 1806, you reunite with the Nez Perce at Camp Chopunnish. You retrieve your horses—healthy and well-cared-for!—but deep snow still blocks the Bitterroot Mountains.`,
+        perspectiveLabel: `Seasonal Wisdom · WUSTL Timeline`,
+        perspective: `Leaving Fort Clatsop on March 23 hit the narrow sweet spot: too early meant starving in mountain snow; too late meant being trapped by early winter on the Great Plains.`,
+        choices: [
+          {
+            key: `A`,
+            text: `Wait patiently at Camp Chopunnish with the Nez Perce until snowpack melts enough in June, trading medical care for food and hiring Nez Perce guides.`,
+            historical: true,
+            points: 15, supplyDelta: 10, moraleDelta: 5,
+            outcomeTitle: `Historical Choice: Waiting Safely with Nez Perce Guides`,
+            outcomeText: `What Really Happened: After one failed attempt in deep snow, the Corps waited at Camp Chopunnish and crossed safely in late June with three Nez Perce guides leading them swiftly across the Lolo Trail.`
+          },
+          {
+            key: `B`,
+            text: `Force the horses into 12-foot snowdrifts in May without guides.`,
+            historical: false,
+            points: 3, supplyDelta: -15, moraleDelta: -15,
+            outcomeTitle: `Alternative Choice: Trapped in Blizzards`,
+            outcomeText: `What Really Happened: When Lewis and Clark first tried crossing early without guides, they had to turn back—proving they needed both warmer weather and Nez Perce guides.`
+          },
+          {
+            key: `C`,
+            text: `Stay in Idaho until September before trying to cross the mountains.`,
+            historical: false,
+            points: 4, supplyDelta: -5, moraleDelta: -10,
+            outcomeTitle: `Alternative Choice: Late for Winter`,
+            outcomeText: `What Really Happened: Waiting until autumn would have trapped the Corps on the northern plains for a third brutal winter.`
+          }
+        ]
+      },
+      {
+        id: 28, day: 2, date: `July 3–27, 1806`,
+        location: `Pompey’s Pillar & Two Medicine Site, MT`,
+        coords: [48.4631, -112.9125],
+        miles: 6680,
+        title: `Splitting the Corps & The Two Medicine Tragedy`,
+        description: `To map more territory on the return trip, the Corps splits at Travelers’ Rest on July 3! Clark takes Sacagawea and most of the crew down the Yellowstone River (carving "Wm Clark July 25 1806" onto Pompey’s Pillar). Meanwhile, Lewis and three men ride north along the Marias River (Camp Disappointment) and camp on July 26 with eight Piegan (Blackfeet) warriors. At dawn, a struggle breaks out when warriors try to seize the men’s rifles and horses!`,
+        perspectiveLabel: `Only Fatal Clash · NPS Two Medicine Site & WUSTL`,
+        perspective: `Lewis had told the Blackfeet that the U.S. was trading guns to rival tribes like the Nez Perce and Shoshone—alarming the Piegan warriors. At dawn on July 27, Joseph Field killed one warrior and Lewis mortally wounded another—the only violent fatal encounter with Native people on the entire expedition.`,
+        choices: [
+          {
+            key: `A`,
+            text: `Defend the camp and ride hard 100+ miles nonstop to reunite with the river party before larger Blackfeet bands pursue.`,
+            historical: true,
+            points: 12, supplyDelta: -5, moraleDelta: -10,
+            outcomeTitle: `Historical Outcome: The Two Medicine Encounter`,
+            outcomeText: `What Really Happened: After the tragic clash on July 27, 1806, Lewis’s four-man party rode nearly 100 miles in 24 hours back to the Missouri River, mourning the breakdown of peace and barely escaping pursuit.`
+          },
+          {
+            key: `B`,
+            text: `Stay camped at Two Medicine Site for a week to hunt near the Blackfeet camp.`,
+            historical: false,
+            points: 2, supplyDelta: -20, moraleDelta: -20,
+            outcomeTitle: `Alternative Choice: Overwhelmed`,
+            outcomeText: `What Really Happened: Lewis realized immediately that lingering near a larger Blackfeet village after bloodshed would be fatal.`
+          },
+          {
+            key: `C`,
+            text: `Never split up in Montana, skipping exploration of the Yellowstone and Marias rivers completely.`,
+            historical: false,
+            points: 8, supplyDelta: 5, moraleDelta: 5,
+            outcomeTitle: `Alternative Choice: Safer Route, Incomplete Map`,
+            outcomeText: `What Really Happened: Splitting into two parties allowed Clark to map the entire Yellowstone River (and sign Pompey’s Pillar)—though Lewis’s northern detour brought the expedition’s one violent tragedy.`
+          }
+        ]
+      },
+      {
+        id: 29, day: 2, date: `Aug 12–17, 1806`,
+        location: `Knife River Villages, North Dakota`,
+        coords: [47.3300, -101.3900],
+        miles: 7020,
+        title: `Reunion & Farewell to Sacagawea`,
+        description: `Lewis and Clark reunite on August 12 (after Lewis survives an accidental hunting shot by one of his own nearsighted men!). Two days later, you reach the Mandan and Hidatsa villages. Here, Sacagawea, Charbonneau, and 18-month-old Pomp end their journey home—while Mandan Chief Big White agrees to travel with you back to meet President Jefferson in Washington.`,
+        perspectiveLabel: `Lasting Bonds · NPS & Native Perspectives`,
+        perspective: `Clark felt deep affection for young Pomp, calling him "my little dancing boy," and offered to raise and educate him in St. Louis later. Meanwhile, scholars still debate Sacagawea’s later life—either passing away near age 25 in 1812 at Fort Manuel Lisa or living to old age in Shoshone oral tradition.`,
+        choices: [
+          {
+            key: `A`,
+            text: `Pay Charbonneau his promised wages, thank Sacagawea warmly (offering future support for Pomp’s education), and welcome Chief Big White aboard.`,
+            historical: true,
+            points: 15, supplyDelta: 5, moraleDelta: 15,
+            outcomeTitle: `Historical Choice: Respectful Farewell at Fort Mandan`,
+            outcomeText: `What Really Happened: Charbonneau received $500.33 and land (though Sacagawea herself received no government pay!), and years later Clark educated Jean Baptiste Charbonneau in St. Louis. Chief Big White safely traveled east to Washington.`
+          },
+          {
+            key: `B`,
+            text: `Force Sacagawea and Pomp to keep traveling all the way to St. Louis against their wishes.`,
+            historical: false,
+            points: 4, supplyDelta: 0, moraleDelta: -10,
+            outcomeTitle: `Alternative Choice: Broken Promise`,
+            outcomeText: `What Really Happened: Their contract ended where they began—at the Knife River villages.`
+          },
+          {
+            key: `C`,
+            text: `Refuse to pay Charbonneau or honor the promise to escort Chief Big White safely.`,
+            historical: false,
+            points: 2, supplyDelta: 0, moraleDelta: -15,
+            outcomeTitle: `Alternative Choice: Broken Diplomacy`,
+            outcomeText: `What Really Happened: Honoring alliances with Mandan leadership was crucial to peaceful diplomacy.`
+          }
+        ]
+      },
+      {
+        id: 30, day: 2, date: `Sept 23, 1806 & Beyond`,
+        location: `St. Louis, Missouri (Journey’s End)`,
+        coords: [38.6247, -90.1848],
+        miles: 7420,
+        title: `Home in St. Louis & Weighing the Legacy`,
+        description: `After racing downstream at 70+ miles a day, you hear in September that many Americans presumed you dead! On September 23, 1806, the Corps of Discovery rows into St. Louis to thunderous cheers after traveling over 7,400 miles. Yet the expedition’s legacy is complex: how will you record and understand what this journey set in motion?`,
+        perspectiveLabel: `Multiple Facets · Theresa Schenck & Judy Blue Horse`,
+        perspective: `Within 100 years of 1806, waves of settlers, epidemics, dams (like Garrison Dam drowning Elbowoods and fishing sites), buffalo slaughter, and forced reservations transformed the West. As Theresa Schenck says, Indigenous views of Lewis and Clark are "like a diamond—every side has a different facet."`,
+        choices: [
+          {
+            key: `A`,
+            text: `Preserve all journals and maps at the American Philosophical Society, honor the teamwork of Sacagawea, York, and Native guides, and examine both American growth and Indigenous loss.`,
+            historical: true,
+            points: 15, supplyDelta: 5, moraleDelta: 15,
+            outcomeTitle: `Historical Reality: Triumphant Return & Complex Legacy`,
+            outcomeText: `What Really Happened: The Corps disbanded in St. Louis. Lewis became Governor of Louisiana Territory (dying tragically at Grinder’s Stand in 1809), Clark became U.S. Indian Agent, and their journals remain preserved at the American Philosophical Society—remembered today alongside the enduring sovereignty of the Mandan, Hidatsa, Arikara, Shoshone, Nez Perce, Clatsop, and Lakota nations.`
+          },
+          {
+            key: `B`,
+            text: `Celebrate Lewis and Clark as having "discovered" an empty wilderness with no help from anyone.`,
+            historical: false,
+            points: 5, supplyDelta: 0, moraleDelta: 0,
+            outcomeTitle: `Alternative View: Incomplete History`,
+            outcomeText: `What Really Happened: As Native educators point out, Lewis and Clark did not "discover" an empty land—they traveled well-used Indigenous trails with Native maps, food, horses, and translation.`
+          },
+          {
+            key: `C`,
+            text: `Lock away all journals so future historians and students can never read them.`,
+            historical: false,
+            points: 4, supplyDelta: 0, moraleDelta: -5,
+            outcomeTitle: `Alternative Choice: Silenced Record`,
+            outcomeText: `What Really Happened: Preserving the journals at the American Philosophical Society lets historians and students today examine both the achievements and the blind spots of 1803–1806.`
+          }
+        ]
+      }
+    ];
+
+    const REFLECTION_QUESTIONS = [
+      {
+        id: `q1`,
+        label: `1. Mission Goals & Westward Expansion`,
+        hint: `Why did President Jefferson send the Corps of Discovery west in 1803, and did they find the continuous water route he hoped for?`
+      },
+      {
+        id: `q2`,
+        label: `2. Sacagawea & York’s Contributions`,
+        hint: `Give two specific examples of how Sacagawea or York helped the Corps survive, communicate, or make decisions (such as the Fort Clatsop vote or rescuing the journals).`
+      },
+      {
+        id: `q3`,
+        label: `3. Rethinking the Word "Discovery"`,
+        hint: `Why do Indigenous educators like Marilyn Hudson and Judy Blue Horse challenge the phrase "Corps of Discovery"? How did Native nations make the expedition’s survival possible?`
+      },
+      {
+        id: `q4`,
+        label: `4. Toughest Decision Along the Trail`,
+        hint: `Which decision in Day 1 or Day 2 (e.g., Teton Lakota standoff, Marias Fork, Great Falls portage, or Lolo Trail) do you think was the hardest? Explain what you chose and what really happened.`
+      },
+      {
+        id: `q5`,
+        label: `5. Long-Term Consequences (1806 and Today)`,
+        hint: `How did the expedition change life for both the United States and the Native nations living along the Missouri and Columbia rivers over the next century?`
+      }
+    ];
+
+    const ROSTER_FIGURES = [
+      {
+        name: `Sacagawea (Lemhi Shoshone)`,
+        role: `Interpreter & Peacemaker`,
+        note: `Joined at Fort Mandan at age 16–17 with newborn son Pomp. Saved journals from a capsized boat, recognized Beaverhead Rock, translated with her brother Chief Cameahwait for horses, and voted at Fort Clatsop.`
+      },
+      {
+        name: `York (Enslaved Member)`,
+        role: `Hunter, Scout & Voter`,
+        note: `Enslaved African American man owned by William Clark. Rowed, hunted, earned respect among Plains nations, and cast an equal vote on winter quarters in 1805—yet was denied freedom for years after returning.`
+      },
+      {
+        name: `Mandan, Hidatsa & Nez Perce Nations`,
+        role: `Hosts, Cartographers & Guides`,
+        note: `Drew river maps to the Great Falls, shared food and winter survival knowledge at -45°F, fed the starving Corps after the Bitterroots, taught fire-dugout canoe building, and cared for 29 horses.`
+      },
+      {
+        name: `Meriwether Lewis & William Clark`,
+        role: `Co-Captains & Naturalists`,
+        note: `Led 33+ travelers over 7,400 miles, keeping detailed scientific journals of new plants, animals, and landscapes while drafting accurate maps from St. Louis to the Pacific.`
+      }
+    ];
+
+    // -------------------------------------------------------------------------
+    // Application State
+    // -------------------------------------------------------------------------
+    const DEFAULT_STATE = {
+      currentRoundIndex: 0, // 0..29
+      activeDayView: 1,     // 1 or 2
+      mode: `scenario`,     // 'scenario' | 'feedback' | 'checkpoint' | 'reflection'
+      day1Completed: false,
+      score: 0,
+      supplies: 80,
+      morale: 80,
+      miles: 0,
+      choicesMade: {},      // { roundId: { choiceKey, points, supplyDelta, moraleDelta, suppliesAfter, moraleAfter } }
+      bonusClaimed: {},     // { roundId: boolean }
+      checkpointNote: ``,
+      reflections: { q1: ``, q2: ``, q3: ``, q4: ``, q5: `` },
+      lastOutcome: null
+    };
+
+    let appState = JSON.parse(JSON.stringify(DEFAULT_STATE));
+    let trailMap = null;
+    let mapRouteLine = null;
+    let mapMarkers = [];
+    let trajectoryChart = null;
+
+    // -------------------------------------------------------------------------
+    // Helper: Read CSS Theme Tokens for JS Visualizations
+    // -------------------------------------------------------------------------
+    function getToken(name, fallback) {
+      const val = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+      return val || fallback;
+    }
+
+    function clamp(val, min, max) {
+      return Math.max(min, Math.min(max, val));
+    }
+
+    function getRank(score, completedCount) {
+      if (completedCount === 0) return `Recruit Explorer`;
+      const ratio = score / Math.max(1, completedCount * 15);
+      if (ratio >= 0.9) return `Master Path-Finder`;
+      if (ratio >= 0.72) return `Trusted Diplomat`;
+      if (ratio >= 0.5) return `Corps Navigator`;
+      return `Trail Apprentice`;
+    }
+
+    // -------------------------------------------------------------------------
+    // State Persistence via notebookAppApi
+    // -------------------------------------------------------------------------
+    async function persistState() {
+      const indicator = document.getElementById(`storage-indicator`);
+      if (indicator) indicator.textContent = `Saving…`;
+      if (window.notebookAppApi && typeof window.notebookAppApi.setAppState === `function`) {
+        try {
+          await window.notebookAppApi.setAppState(appState);
+          if (indicator) indicator.textContent = `Saved to notebook`;
+        } catch (err) {
+          if (indicator) indicator.textContent = `Session active`;
+        }
+      } else {
+        if (indicator) indicator.textContent = `Session active`;
+      }
+    }
+
+    async function loadInitialState() {
+      if (window.notebookAppApi && typeof window.notebookAppApi.getAppState === `function`) {
+        try {
+          const saved = await window.notebookAppApi.getAppState();
+          if (saved && typeof saved === `object`) {
+            appState = Object.assign({}, JSON.parse(JSON.stringify(DEFAULT_STATE)), saved);
+            if (!appState.reflections) appState.reflections = { q1: ``, q2: ``, q3: ``, q4: ``, q5: `` };
+            if (!appState.choicesMade) appState.choicesMade = {};
+            if (!appState.bonusClaimed) appState.bonusClaimed = {};
+          }
+        } catch (err) {
+          // Keep default state
+        }
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // Render Functions
+    // -------------------------------------------------------------------------
+    function renderAll() {
+      renderMetrics();
+      renderDaySwitcherAndStrip();
+      renderRoster();
+      renderActiveStage();
+      updateMapMarkers();
+      if (typeof lucide !== `undefined` && lucide.createIcons) {
+        lucide.createIcons();
+      }
+    }
+
+    function renderMetrics() {
+      const roundObj = ROUNDS[clamp(appState.currentRoundIndex, 0, ROUNDS.length - 1)];
+      const completedCount = Object.keys(appState.choicesMade).length;
+
+      const elRound = document.getElementById(`stat-round`);
+      const elPeriod = document.getElementById(`stat-period`);
+      const elScore = document.getElementById(`stat-score`);
+      const elRank = document.getElementById(`stat-rank`);
+      const elSup = document.getElementById(`stat-supplies`);
+      const elMor = document.getElementById(`stat-morale`);
+      const elMil = document.getElementById(`stat-miles`);
+      const barSup = document.getElementById(`bar-supplies`);
+      const barMor = document.getElementById(`bar-morale`);
+      const barMil = document.getElementById(`bar-miles`);
+
+      if (elRound) elRound.textContent = `Round ${roundObj.id} / 30`;
+      if (elPeriod) {
+        elPeriod.textContent = roundObj.day === 1
+          ? `Class Day 1 · 1803–Spring 1805`
+          : `Class Day 2 · 1805–1806`;
+      }
+      if (elScore) elScore.textContent = `${appState.score} pts`;
+      if (elRank) elRank.textContent = getRank(appState.score, completedCount);
+      if (elSup) elSup.textContent = `${appState.supplies}%`;
+      if (elMor) elMor.textContent = `${appState.morale}%`;
+      if (elMil) elMil.textContent = `${appState.miles.toLocaleString()} mi`;
+      if (barSup) barSup.style.width = `${appState.supplies}%`;
+      if (barMor) barMor.style.width = `${appState.morale}%`;
+      if (barMil) barMil.style.width = `${Math.round((appState.miles / 7420) * 100)}%`;
+    }
+
+    function renderDaySwitcherAndStrip() {
+      const tab1 = document.getElementById(`tab-day-1`);
+      const tab2 = document.getElementById(`tab-day-2`);
+      const tabRef = document.getElementById(`tab-reflect`);
+
+      if (tab1) tab1.className = `day-pill${appState.mode !== `reflection` && appState.activeDayView === 1 ? ` is-active` : ``}`;
+      if (tab2) tab2.className = `day-pill${appState.mode !== `reflection` && appState.activeDayView === 2 ? ` is-active` : ``}`;
+      if (tabRef) tabRef.className = `day-pill${appState.mode === `reflection` ? ` is-ochre-active` : ``}`;
+
+      const cellsHost = document.getElementById(`round-strip-cells`);
+      if (!cellsHost) return;
+      const startIdx = appState.activeDayView === 1 ? 0 : 15;
+      const endIdx = startIdx + 15;
+      let html = ``;
+      for (let i = startIdx; i < endIdx; i++) {
+        const r = ROUNDS[i];
+        const done = Boolean(appState.choicesMade[r.id]);
+        const isCurrent = i === appState.currentRoundIndex && appState.mode !== `reflection` && appState.mode !== `checkpoint`;
+        const cls = `season-cell${isCurrent ? ` is-current` : done ? ` is-done` : ``}`;
+        const label = r.id < 10 ? `0${r.id}` : `${r.id}`;
+        html += `<button type="button" class="${cls}" onclick="jumpToRound(${i})" title="Round ${r.id}: ${r.location}">${label}</button>`;
+      }
+      cellsHost.innerHTML = html;
+    }
+
+    function renderRoster() {
+      const host = document.getElementById(`roster-list`);
+      if (!host) return;
+      host.innerHTML = ROSTER_FIGURES.map(fig => `
+        <div class="roster-item">
+          <div class="roster-name">
+            <span>${fig.name}</span>
+            <span class="roster-role">${fig.role}</span>
+          </div>
+          <p class="roster-note">${fig.note}</p>
+        </div>
+      `).join(``);
+    }
+
+    function renderActiveStage() {
+      const vScen = document.getElementById(`view-scenario`);
+      const vFeed = document.getElementById(`view-feedback`);
+      const vCheck = document.getElementById(`view-checkpoint`);
+      const vRefl = document.getElementById(`view-reflection`);
+
+      if (vScen) vScen.classList.add(`hidden`);
+      if (vFeed) vFeed.classList.add(`hidden`);
+      if (vCheck) vCheck.classList.add(`hidden`);
+      if (vRefl) vRefl.classList.add(`hidden`);
+
+      if (appState.mode === `checkpoint`) {
+        renderCheckpointView();
+        if (vCheck) vCheck.classList.remove(`hidden`);
+        return;
+      }
+
+      if (appState.mode === `reflection`) {
+        renderReflectionView();
+        if (vRefl) vRefl.classList.remove(`hidden`);
+        return;
+      }
+
+      // Render current scenario card
+      const r = ROUNDS[clamp(appState.currentRoundIndex, 0, ROUNDS.length - 1)];
+      if (vScen) vScen.classList.remove(`hidden`);
+
+      const scBadge = document.getElementById(`sc-badge`);
+      const scLoc = document.getElementById(`sc-location`);
+      const scTitle = document.getElementById(`sc-title`);
+      const scDesc = document.getElementById(`sc-description`);
+      const scPerspLabel = document.getElementById(`sc-perspective-label`);
+      const scPerspText = document.getElementById(`sc-perspective-text`);
+      const scChalBox = document.getElementById(`sc-challenge-box`);
+      const scChoices = document.getElementById(`sc-choices`);
+
+      if (scBadge) scBadge.textContent = `DAY ${r.day} · ROUND ${r.id} OF 30 · ${r.date}`;
+      if (scLoc) scLoc.textContent = r.location;
+      if (scTitle) scTitle.textContent = r.title;
+      if (scDesc) scDesc.textContent = r.description;
+      if (scPerspLabel) scPerspLabel.textContent = r.perspectiveLabel;
+      if (scPerspText) scPerspText.textContent = r.perspective;
+
+      // Render optional challenge (dice or cipher)
+      if (scChalBox) {
+        if (r.challenge) {
+          scChalBox.classList.remove(`hidden`);
+          const claimed = Boolean(appState.bonusClaimed[r.id]);
+          if (r.challenge.type === `dice`) {
+            scChalBox.innerHTML = `
+              <span class="mono-label">Expedition Skill Roll</span>
+              <p style="margin: var(--space-xs) 0;">${r.challenge.prompt}</p>
+              <div class="challenge-row">
+                <button type="button" class="btn-ochre" onclick="rollExpeditionDice(${r.id}, ${r.challenge.target})" ${claimed ? `disabled` : ``}>
+                  <i data-lucide="dices" aria-hidden="true"></i>
+                  <span>${claimed ? `Dice Rolled` : `Roll 2d6 Dice`}</span>
+                </button>
+                <div class="dice-result" id="dice-output">${claimed ? `Bonus resolved for Round ${r.id}` : `Ready to roll…`}</div>
+              </div>
+            `;
+          } else if (r.challenge.type === `cipher`) {
+            const chips = r.challenge.encoded.split(``).map(ch =>
+              `<span class="cipher-chip">${ch === ` ` ? `&nbsp;` : ch}</span>`
+            ).join(``);
+            scChalBox.innerHTML = `
+              <span class="mono-label">Field Journal Decipher</span>
+              <p style="margin: var(--space-xs) 0;">${r.challenge.prompt}</p>
+              <div class="cipher-grid">${chips}</div>
+              <p style="font-size: 0.85rem; color: var(--on-surface-variant); margin: 0;">${r.challenge.hint}</p>
+              <div class="challenge-row">
+                <div class="input-group">
+                  <label for="cipher-input-${r.id}">Decoded Phrase</label>
+                  <input type="text" id="cipher-input-${r.id}" placeholder="Type decoded words…" ${claimed ? `disabled value="${r.challenge.answer}"` : ``}>
+                </div>
+                <button type="button" class="btn-ochre" onclick="checkCipherAnswer(${r.id})" ${claimed ? `disabled` : ``}>
+                  <span>${claimed ? `Decoded (+8 pts)` : `Check Code`}</span>
+                </button>
+              </div>
+              <div id="cipher-feedback" class="inline-status" style="margin-top: var(--space-xs);">${claimed ? `Decoded correctly! +8 bonus pts awarded.` : ``}</div>
+            `;
+          }
+        } else {
+          scChalBox.classList.add(`hidden`);
+          scChalBox.innerHTML = ``;
+        }
+      }
+
+      // Render Choices
+      const priorChoice = appState.choicesMade[r.id];
+      if (scChoices) {
+        scChoices.innerHTML = r.choices.map(c => {
+          const isSelected = priorChoice && priorChoice.choiceKey === c.key;
+          return `
+            <button type="button" class="choice-btn${isSelected ? ` is-selected` : ``}" onclick="selectChoice(${r.id}, '${c.key}')" ${priorChoice ? `disabled` : ``}>
+              <span class="choice-key">${c.key}</span>
+              <span>${c.text}</span>
+            </button>
+          `;
+        }).join(``);
+      }
+
+      // If this round already has a choice made (either just picked or revisiting), show feedback card!
+      if (priorChoice && vFeed) {
+        const chosenObj = r.choices.find(c => c.key === priorChoice.choiceKey) || r.choices[0];
+        renderFeedbackCard(r, chosenObj, priorChoice);
+        vFeed.classList.remove(`hidden`);
+      }
+
+      const mapLabel = document.getElementById(`map-stop-label`);
+      if (mapLabel) mapLabel.textContent = `Stop ${r.id} of 30`;
+    }
+
+    function renderFeedbackCard(roundObj, choiceObj, record) {
+      const fbLabel = document.getElementById(`fb-outcome-label`);
+      const fbTitle = document.getElementById(`fb-title`);
+      const fbText = document.getElementById(`fb-text`);
+      const fbDeltas = document.getElementById(`fb-deltas`);
+      const btnNext = document.getElementById(`btn-next-round`);
+
+      if (fbLabel) fbLabel.textContent = choiceObj.historical ? `Historical Outcome · Accurate Choice` : `What Really Happened · Alternative Path`;
+      if (fbTitle) fbTitle.textContent = choiceObj.outcomeTitle;
+      if (fbText) fbText.textContent = choiceObj.outcomeText;
+
+      if (fbDeltas) {
+        const fmt = (n, suffix) => `${n >= 0 ? `+` : ``}${n}${suffix}`;
+        fbDeltas.innerHTML = `
+          <span class="delta-pill">+${record.points} pts</span>
+          <span class="delta-pill">Supplies ${fmt(record.supplyDelta, `%`)}</span>
+          <span class="delta-pill">Morale ${fmt(record.moraleDelta, `%`)}</span>
+        `;
+      }
+
+      if (btnNext) {
+        const span = btnNext.querySelector(`span`);
+        if (roundObj.id === 15) {
+          if (span) span.textContent = `Open Day 1 Checkpoint →`;
+        } else if (roundObj.id === 30) {
+          if (span) span.textContent = `Complete Journey & Open Reflections →`;
+        } else {
+          if (span) span.textContent = `Continue to Round ${roundObj.id + 1}`;
+        }
+      }
+    }
+
+    function renderCheckpointView() {
+      const cpScore = document.getElementById(`cp-score`);
+      const cpSup = document.getElementById(`cp-supplies`);
+      const cpMor = document.getElementById(`cp-morale`);
+      const cpPred = document.getElementById(`cp-prediction`);
+
+      if (cpScore) cpScore.textContent = `${appState.score} pts`;
+      if (cpSup) cpSup.textContent = `${appState.supplies}%`;
+      if (cpMor) cpMor.textContent = `${appState.morale}%`;
+      if (cpPred && cpPred.value !== appState.checkpointNote) {
+        cpPred.value = appState.checkpointNote || ``;
+      }
+    }
+
+    function renderReflectionView() {
+      const completedCount = Object.keys(appState.choicesMade).length;
+      const elScore = document.getElementById(`final-score`);
+      const elRank = document.getElementById(`final-rank`);
+      const elComp = document.getElementById(`final-completed`);
+      const elEnd = document.getElementById(`final-endurance`);
+
+      if (elScore) elScore.textContent = `${appState.score} pts`;
+      if (elRank) elRank.textContent = getRank(appState.score, completedCount);
+      if (elComp) elComp.textContent = `${completedCount} / 30`;
+      if (elEnd) {
+        const avg = Math.round((appState.supplies + appState.morale) / 2);
+        elEnd.textContent = `${avg}% Ready`;
+      }
+
+      const host = document.getElementById(`reflection-questions-container`);
+      if (host) {
+        host.innerHTML = REFLECTION_QUESTIONS.map(q => {
+          const savedVal = (appState.reflections && appState.reflections[q.id]) ? appState.reflections[q.id] : ``;
+          return `
+            <div class="reflection-item">
+              <label for="reflect-${q.id}">${q.label}</label>
+              <p class="reflection-hint">${q.hint}</p>
+              <textarea id="reflect-${q.id}" placeholder="Write your response here using evidence from the simulation…" oninput="saveReflectionAnswer('${q.id}', this.value)">${savedVal}</textarea>
+            </div>
+          `;
+        }).join(``);
+      }
+
+      renderTrajectoryChart();
+    }
+
+    // -------------------------------------------------------------------------
+    // Interactive Actions (Hoisted function declarations)
+    // -------------------------------------------------------------------------
+    async function selectChoice(roundId, choiceKey) {
+      if (appState.choicesMade[roundId]) return;
+      const roundObj = ROUNDS.find(r => r.id === roundId);
+      if (!roundObj) return;
+      const choiceObj = roundObj.choices.find(c => c.key === choiceKey);
+      if (!choiceObj) return;
+
+      appState.score += choiceObj.points;
+      appState.supplies = clamp(appState.supplies + choiceObj.supplyDelta, 10, 100);
+      appState.morale = clamp(appState.morale + choiceObj.moraleDelta, 10, 100);
+      appState.miles = Math.max(appState.miles, roundObj.miles);
+
+      appState.choicesMade[roundId] = {
+        choiceKey: choiceObj.key,
+        points: choiceObj.points,
+        supplyDelta: choiceObj.supplyDelta,
+        moraleDelta: choiceObj.moraleDelta,
+        suppliesAfter: appState.supplies,
+        moraleAfter: appState.morale
+      };
+
+      if (roundId === 15) appState.day1Completed = true;
+      appState.mode = `feedback`;
+
+      renderAll();
+      await persistState();
+    }
+
+    async function advanceFromFeedback() {
+      const curr = ROUNDS[clamp(appState.currentRoundIndex, 0, ROUNDS.length - 1)];
+      if (curr.id === 15) {
+        appState.day1Completed = true;
+        appState.mode = `checkpoint`;
+      } else if (curr.id === 30) {
+        appState.mode = `reflection`;
+      } else {
+        appState.currentRoundIndex = Math.min(ROUNDS.length - 1, appState.currentRoundIndex + 1);
+        appState.activeDayView = ROUNDS[appState.currentRoundIndex].day;
+        appState.mode = `scenario`;
+      }
+      renderAll();
+      await persistState();
+    }
+
+    async function startDayTwo() {
+      appState.day1Completed = true;
+      appState.currentRoundIndex = 15; // Round 16
+      appState.activeDayView = 2;
+      appState.mode = `scenario`;
+      renderAll();
+      await persistState();
+    }
+
+    async function switchViewDay(dayNum) {
+      appState.activeDayView = dayNum;
+      appState.mode = `scenario`;
+      if (dayNum === 1 && appState.currentRoundIndex >= 15) {
+        appState.currentRoundIndex = 0;
+      } else if (dayNum === 2 && appState.currentRoundIndex < 15) {
+        appState.currentRoundIndex = 15;
+      }
+      renderAll();
+      await persistState();
+    }
+
+    async function jumpToRound(idx) {
+      appState.currentRoundIndex = clamp(idx, 0, ROUNDS.length - 1);
+      appState.activeDayView = ROUNDS[appState.currentRoundIndex].day;
+      appState.mode = appState.choicesMade[ROUNDS[appState.currentRoundIndex].id] ? `feedback` : `scenario`;
+      renderAll();
+      await persistState();
+    }
+
+    async function openReflectionView() {
+      appState.mode = `reflection`;
+      renderAll();
+      await persistState();
+    }
+
+    async function rollExpeditionDice(roundId, target) {
+      if (appState.bonusClaimed[roundId]) return;
+      const d1 = Math.floor(Math.random() * 6) + 1;
+      const d2 = Math.floor(Math.random() * 6) + 1;
+      const sum = d1 + d2;
+      const outEl = document.getElementById(`dice-output`);
+      appState.bonusClaimed[roundId] = true;
+
+      if (sum >= target) {
+        appState.score += 6;
+        appState.morale = clamp(appState.morale + 3, 10, 100);
+        if (outEl) outEl.textContent = `Rolled ${d1} + ${d2} = ${sum} (Success! +6 pts, +3% Morale)`;
+      } else {
+        appState.score += 2;
+        if (outEl) outEl.textContent = `Rolled ${d1} + ${d2} = ${sum} (Rough current, +2 pts effort)`;
+      }
+      renderMetrics();
+      await persistState();
+    }
+
+    async function checkCipherAnswer(roundId) {
+      const roundObj = ROUNDS.find(r => r.id === roundId);
+      if (!roundObj || !roundObj.challenge || appState.bonusClaimed[roundId]) return;
+      const inputEl = document.getElementById(`cipher-input-${roundId}`);
+      const fbEl = document.getElementById(`cipher-feedback`);
+      if (!inputEl) return;
+
+      const guess = inputEl.value.trim().toUpperCase().replace(/\s+/g, ` `);
+      if (guess === roundObj.challenge.answer) {
+        appState.bonusClaimed[roundId] = true;
+        appState.score += 8;
+        if (fbEl) fbEl.textContent = `Decoded correctly! +8 bonus pts awarded.`;
+        renderAll();
+        await persistState();
+      } else {
+        if (fbEl) fbEl.textContent = `Not quite—remember each letter shifts back 1 step (B → A, C → B, D → C).`;
+      }
+    }
+
+    async function saveCheckpointNote(val) {
+      appState.checkpointNote = val;
+      const status = document.getElementById(`cp-save-status`);
+      if (status) status.textContent = `Saving exit ticket…`;
+      await persistState();
+      if (status) status.textContent = `Saved for Class Period 2`;
+    }
+
+    async function saveReflectionAnswer(qId, val) {
+      if (!appState.reflections) appState.reflections = {};
+      appState.reflections[qId] = val;
+      const status = document.getElementById(`reflect-save-status`);
+      if (status) status.textContent = `Saving…`;
+      await persistState();
+      if (status) status.textContent = `All reflection answers saved`;
+    }
+
+    async function handleResetClick(btn) {
+      if (!btn) return;
+      if (btn.dataset.armed !== `true`) {
+        btn.dataset.armed = `true`;
+        const span = btn.querySelector(`span`);
+        if (span) span.textContent = `Click again to confirm reset`;
+        setTimeout(() => {
+          if (btn.dataset.armed === `true`) {
+            btn.dataset.armed = `false`;
+            const s = btn.querySelector(`span`);
+            if (s) s.textContent = `Reset Simulation`;
+          }
+        }, 4000);
+        return;
+      }
+      btn.dataset.armed = `false`;
+      const span = btn.querySelector(`span`);
+      if (span) span.textContent = `Reset Simulation`;
+      appState = JSON.parse(JSON.stringify(DEFAULT_STATE));
+      renderAll();
+      await persistState();
+    }
+
+    function exportFieldReport() {
+      const completedCount = Object.keys(appState.choicesMade).length;
+      const lines = [
+        `CORPS OF DISCOVERY — TWO-DAY EXPEDITION FIELD REPORT`,
+        `====================================================`,
+        `Completed Rounds: ${completedCount} / 30`,
+        `Final Score: ${appState.score} pts (${getRank(appState.score, completedCount)})`,
+        `Supplies: ${appState.supplies}% | Crew Morale: ${appState.morale}% | Miles: ${appState.miles}`,
+        ``,
+        `DAY 1 EXIT TICKET (FORT MANDAN CHECKPOINT):`,
+        appState.checkpointNote ? appState.checkpointNote : `(Not answered yet)`,
+        ``,
+        `DECISION LOG:`
+      ];
+
+      ROUNDS.forEach(r => {
+        const rec = appState.choicesMade[r.id];
+        if (rec) {
+          const ch = r.choices.find(c => c.key === rec.choiceKey);
+          lines.push(`- Round ${r.id} (${r.date}, ${r.location}): Choice ${rec.choiceKey} (${ch && ch.historical ? `Historical` : `Alternative`}, +${rec.points} pts)`);
+        }
+      });
+
+      lines.push(``);
+      lines.push(`REFLECTION QUESTIONS:`);
+      REFLECTION_QUESTIONS.forEach(q => {
+        const ans = (appState.reflections && appState.reflections[q.id]) ? appState.reflections[q.id] : `(Not answered yet)`;
+        lines.push(`${q.label}`);
+        lines.push(`Answer: ${ans}`);
+        lines.push(``);
+      });
+
+      const reportText = lines.join(`\n`);
+      if (window.notebookAppApi && typeof window.notebookAppApi.triggerFileDownload === `function`) {
+        window.notebookAppApi.triggerFileDownload({
+          content: reportText,
+          contentType: `text/plain`,
+          encoding: `UTF-8`,
+          filename: `lewis-clark-field-report.txt`
+        });
+      } else {
+        const blob = new Blob([reportText], { type: `text/plain;charset=utf-8` });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement(`a`);
+        a.href = url;
+        a.download = `lewis-clark-field-report.txt`;
+        a.click();
+        URL.revokeObjectURL(url);
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // Vector Map (Leaflet + US-Atlas States TopoJSON — zero raster tiles)
+    // -------------------------------------------------------------------------
+    function initTrailMap() {
+      const mapEl = document.getElementById(`trail-map`);
+      if (!mapEl || typeof L === `undefined`) return;
+
+      trailMap = L.map(`trail-map`, {
+        center: [43.5, -101.0],
+        zoom: 4,
+        minZoom: 3,
+        maxZoom: 7,
+        scrollWheelZoom: false
+      });
+      trailMap.attributionControl.addAttribution(`Boundaries: U.S. Census (public domain)`);
+
+      const landColor = getToken(`--map-land`, `#efe9dc`);
+      const borderColor = getToken(`--map-border`, `#b8b2a2`);
+
+      fetch(`https://cdn.jsdelivr.net/npm/us-atlas@3.0.1/states-10m.json`)
+        .then(res => res.json())
+        .then(topo => {
+          if (typeof topojson === `undefined`) return;
+          const states = topojson.feature(topo, topo.objects.states);
+          L.geoJSON(states, {
+            style: {
+              fillColor: landColor,
+              fillOpacity: 1,
+              color: borderColor,
+              weight: 0.9
+            }
+          }).addTo(trailMap);
+          updateMapMarkers();
+          trailMap.invalidateSize();
+        })
+        .catch(() => {
+          updateMapMarkers();
+        });
+    }
+
+    function updateMapMarkers() {
+      if (!trailMap || typeof L === `undefined`) return;
+
+      if (mapRouteLine) {
+        trailMap.removeLayer(mapRouteLine);
+        mapRouteLine = null;
+      }
+      mapMarkers.forEach(m => trailMap.removeLayer(m));
+      mapMarkers = [];
+
+      const activeRound = ROUNDS[clamp(appState.currentRoundIndex, 0, ROUNDS.length - 1)];
+      const lineColor = getToken(`--tertiary`, `#8f5822`);
+      const activeColor = getToken(`--primary`, `#366948`);
+      const doneColor = getToken(`--tertiary`, `#8f5822`);
+      const futureColor = getToken(`--data-context`, `#b5b0a3`);
+      const whiteInk = getToken(`--on-primary`, `#ffffff`);
+
+      // Draw route polyline through unlocked/current rounds
+      const maxUnlockedIdx = Math.max(
+        appState.currentRoundIndex,
+        ...Object.keys(appState.choicesMade).map(id => Number(id) - 1),
+        0
+      );
+      const visibleCoords = ROUNDS.slice(0, maxUnlockedIdx + 1).map(r => r.coords);
+      if (visibleCoords.length > 1) {
+        mapRouteLine = L.polyline(visibleCoords, {
+          color: lineColor,
+          weight: 2.5,
+          dashArray: `5 4`,
+          opacity: 0.85
+        }).addTo(trailMap);
+      }
+
+      ROUNDS.forEach((r, idx) => {
+        const isCurrent = idx === appState.currentRoundIndex;
+        const isDone = Boolean(appState.choicesMade[r.id]);
+        const fill = isCurrent ? activeColor : isDone ? doneColor : futureColor;
+        const radius = isCurrent ? 7 : isDone ? 5 : 3.5;
+
+        const marker = L.circleMarker(r.coords, {
+          radius: radius,
+          color: whiteInk,
+          fillColor: fill,
+          fillOpacity: isCurrent || isDone ? 1 : 0.65,
+          weight: isCurrent ? 2.5 : 1.2
+        }).addTo(trailMap);
+
+        marker.bindPopup(`<strong>Round ${r.id}: ${r.location}</strong><br>${r.date}<br>${r.title}`);
+        mapMarkers.push(marker);
+      });
+
+      trailMap.panTo(activeRound.coords, { animate: true });
+    }
+
+    // -------------------------------------------------------------------------
+    // Chart.js: Supplies & Morale Trajectory Chart
+    // -------------------------------------------------------------------------
+    function renderTrajectoryChart() {
+      const canvas = document.getElementById(`trajectory-chart`);
+      if (!canvas || typeof Chart === `undefined`) return;
+
+      const labels = [];
+      const supData = [80];
+      const morData = [80];
+      labels.push(`Start`);
+
+      ROUNDS.forEach(r => {
+        const rec = appState.choicesMade[r.id];
+        if (rec) {
+          labels.push(`R${r.id}`);
+          supData.push(rec.suppliesAfter);
+          morData.push(rec.moraleAfter);
+        }
+      });
+
+      if (trajectoryChart) {
+        trajectoryChart.destroy();
+      }
+
+      const green = getToken(`--data-1`, `#366948`);
+      const ochre = getToken(`--data-2`, `#8f5822`);
+      const grid = getToken(`--outline-variant`, `#cbc5b8`);
+
+      trajectoryChart = new Chart(canvas, {
+        type: `line`,
+        data: {
+          labels: labels,
+          datasets: [
+            {
+              label: `Supplies (%)`,
+              data: supData,
+              borderColor: green,
+              backgroundColor: green,
+              borderWidth: 2.5,
+              tension: 0.25,
+              pointRadius: 3
+            },
+            {
+              label: `Crew Morale (%)`,
+              data: morData,
+              borderColor: ochre,
+              backgroundColor: ochre,
+              borderWidth: 2.5,
+              tension: 0.25,
+              pointRadius: 3
+            }
+          ]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          scales: {
+            y: {
+              min: 0,
+              max: 100,
+              grid: { color: grid }
+            },
+            x: {
+              grid: { display: false }
+            }
+          }
+        }
+      });
+    }
+
+    // -------------------------------------------------------------------------
+    // Boot Sequence
+    // -------------------------------------------------------------------------
+    async function bootApp() {
+      await loadInitialState();
+      initTrailMap();
+      renderAll();
+      if (window.notebookAppApi && typeof window.notebookAppApi.notifyAppReady === `function`) {
+        window.notebookAppApi.notifyAppReady();
+      }
+    }
+
+    document.addEventListener(`DOMContentLoaded`, bootApp);
+  </script>
+</body>
+</html>
